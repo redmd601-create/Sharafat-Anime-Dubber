@@ -1,6 +1,7 @@
 package com.example.data.download
 
 import android.content.Context
+import com.example.AppConfig
 import com.example.data.NotificationHelper
 import com.example.data.local.AppPreferences
 import com.example.data.local.DownloadDao
@@ -69,12 +70,15 @@ class EpisodeDownloadManager(
   @Volatile private var activeJob: Job? = null
   @Volatile private var activeEpisodeId: Int? = null
 
-  private val downloadsDir: File = File(appContext.filesDir, "downloads").apply {
-    mkdirs()
-    val nomedia = File(this, ".nomedia")
+  private val downloadsDir: File = File(appContext.filesDir, "downloads")
+  private val imagesDir: File = File(downloadsDir, "img")
+
+  private fun ensureDirs() {
+    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+    val nomedia = File(downloadsDir, ".nomedia")
     if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+    if (!imagesDir.exists()) imagesDir.mkdirs()
   }
-  private val imagesDir: File = File(downloadsDir, "img").apply { mkdirs() }
 
   private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
   val events: SharedFlow<String> = _events.asSharedFlow()
@@ -95,17 +99,13 @@ class EpisodeDownloadManager(
   val totalStorageBytes: StateFlow<Long> =
       downloads
           .map { list ->
-            list.sumOf { rec ->
-              if (rec.status == DownloadStatus.DONE) {
-                val f = File(rec.filePath)
-                if (f.exists()) f.length() else rec.sizeBytes
-              } else 0L
-            }
+            list.sumOf { rec -> if (rec.status == DownloadStatus.DONE) rec.sizeBytes else 0L }
           }
           .stateIn(scope, SharingStarted.Eagerly, 0L)
 
   init {
     scope.launch {
+      ensureDirs()
       // Recover any downloads interrupted when the app process was killed.
       dao.resetDownloadingToQueued()
       // Verify completed files still exist on disk.
@@ -297,6 +297,7 @@ class EpisodeDownloadManager(
 
   private suspend fun runSingleDownload(item: DownloadEntity) =
       withContext(Dispatchers.IO) {
+        ensureDirs()
         val targetFile = File(item.filePath)
         val partFile = File("${item.filePath}.part")
         targetFile.parentFile?.mkdirs()
@@ -310,10 +311,7 @@ class EpisodeDownloadManager(
               Request.Builder()
                   .url(resolved.url)
                   .get()
-                  .header(
-                      "User-Agent",
-                      "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
-                  )
+                  .header("User-Agent", AppConfig.USER_AGENT)
           if (!resolved.cookie.isNullOrBlank()) {
             reqBuilder.header("Cookie", resolved.cookie)
           }
@@ -345,7 +343,8 @@ class EpisodeDownloadManager(
                       if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
                       else 0
                   val now = System.currentTimeMillis()
-                  if (pct != lastProgress || now - lastEmitTime >= 350L) {
+                  val elapsed = now - lastEmitTime
+                  if ((pct != lastProgress && elapsed >= 600L) || (totalBytes <= 0L && elapsed >= 1000L)) {
                     lastProgress = pct
                     lastEmitTime = now
                     dao.updateProgress(item.episodeId, pct, downloaded)
@@ -414,6 +413,7 @@ class EpisodeDownloadManager(
   }
 
   private suspend fun cacheEpisodeImages(episodeId: Int, animeId: Int, posterUrl: String, thumbUrl: String) {
+    ensureDirs()
     val posterFile = File(imagesDir, "poster_$animeId.jpg")
     val thumbFile = File(imagesDir, "thumb_$episodeId.jpg")
     var posterPath = if (posterFile.exists() && posterFile.length() > 0L) posterFile.absolutePath else ""

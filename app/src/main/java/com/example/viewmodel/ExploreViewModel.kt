@@ -8,6 +8,7 @@ import com.example.data.network.HostBlockedException
 import com.example.model.AnimeCard
 import com.example.model.CategoriesData
 import com.example.model.ExploreFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,6 +109,8 @@ class ExploreViewModel(private val repo: AnimeRepository) : ViewModel() {
                     loadingMore = false,
                     error = null,
                 )
+          } catch (e: CancellationException) {
+            throw e
           } catch (_: HostBlockedException) {
             _state.value = _state.value.copy(loading = false, loadingMore = false, hostBlocked = true)
           } catch (e: Exception) {

@@ -30,20 +30,30 @@ jobs:
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Prepare debug keystore
+      - name: Prepare release signing keystore
         run: |
           if [ -s debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-          else
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > /tmp/source-debug.keystore
+            cp /tmp/source-debug.keystore /tmp/release-upload.keystore
+            if ! keytool -changealias \
+              -keystore /tmp/release-upload.keystore \
               -alias androiddebugkey \
+              -destalias upload \
+              -storepass android \
+              -keypass android >/dev/null 2>&1; then
+              rm -f /tmp/release-upload.keystore
+            fi
+          fi
+          if [ ! -s /tmp/release-upload.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore /tmp/release-upload.keystore \
+              -storepass android \
+              -alias upload \
               -keypass android \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+              -dname "CN=Sharafat Anime,O=Sharafat Anime,C=US"
           fi
 
       - name: Set up Gradle
@@ -51,18 +61,22 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build Debug APK
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: /tmp/release-upload.keystore
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
         run: |
           if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --no-daemon
+            ./gradlew :app:assembleRelease --no-daemon
           else
-            gradle :app:assembleDebug --no-daemon
+            gradle :app:assembleRelease --no-daemon
           fi
 
       - name: Prepare APK for download
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk /tmp/Sharafat-Anime.apk
+          cp app/build/outputs/apk/release/app-release.apk /tmp/Sharafat-Anime.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -95,6 +109,6 @@ jobs:
               gh release create "$TAG" /tmp/Sharafat-Anime.apk \
                 --target "${GITHUB_SHA}" \
                 --title "$TITLE" \
-                --notes "Latest automated debug APK build from ${GITHUB_REF_NAME}."
+                --notes "Latest automated optimized release APK build from ${GITHUB_REF_NAME}."
             fi
           fi

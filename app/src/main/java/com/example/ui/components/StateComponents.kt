@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,10 +197,11 @@ fun IllustratedStateView(
           modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)),
           contentAlignment = Alignment.Center,
       ) {
-        Image(
-            painter = painterResource(R.drawable.img_empty_cinema_1797555400015),
+        AnimeImage(
+            model = R.drawable.img_empty_cinema_1797555400015,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            sizePreset = ImageSizePreset.BANNER,
             modifier = Modifier.fillMaxSize(),
         )
         Box(

@@ -90,7 +90,7 @@ fun SavedScreen(
               verticalArrangement = Arrangement.spacedBy(14.dp),
               modifier = Modifier.fillMaxSize().testTag("saved_grid"),
           ) {
-            items(items, key = { "sv_${it.id}" }) { card ->
+            items(items, key = { "sv_${it.id}" }, contentType = { "poster" }) { card ->
               AnimePosterCard(item = card, onClick = { onOpenAnime(card.id) })
             }
           }

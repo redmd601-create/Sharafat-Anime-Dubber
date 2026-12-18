@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,11 +37,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +59,7 @@ import com.example.model.HomeData
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.ContinueWatchingCard
+import com.example.ui.components.ImageSizePreset
 import com.example.ui.components.IllustratedStateView
 import com.example.ui.components.NetworkErrorView
 import com.example.ui.components.NoticeBanner
@@ -67,6 +70,16 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StarGold
 import com.example.viewmodel.HomeUiState
 import kotlinx.coroutines.delay
+
+private val HeroCardShape = RoundedCornerShape(16.dp)
+private val HeroBadgeShape = RoundedCornerShape(6.dp)
+private val GenreChipShape = RoundedCornerShape(10.dp)
+private val HeroScrim =
+    Brush.verticalGradient(
+        0.0f to Color(0x180B0B12),
+        0.45f to Color(0x550B0B12),
+        1.0f to ObsidianBg.copy(alpha = 0.96f),
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,7 +160,7 @@ private fun HomeContent(
       verticalArrangement = Arrangement.spacedBy(22.dp),
   ) {
     if (data.hero.isNotEmpty()) {
-      item(key = "hero_slider") {
+      item(key = "hero_slider", contentType = "hero") {
         HeroSlider(
             items = data.hero,
             onHeroClick = { hero ->
@@ -161,20 +174,20 @@ private fun HomeContent(
     }
 
     if (notice.isNotBlank() && !noticeDismissed) {
-      item(key = "notice_banner") {
+      item(key = "notice_banner", contentType = "notice") {
         NoticeBanner(text = notice, onDismiss = onDismissNotice)
       }
     }
 
     if (continueWatching.isNotEmpty()) {
-      item(key = "continue_watching") {
+      item(key = "continue_watching", contentType = "continue_row") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           SectionHeader(title = stringResource(R.string.home_continue_watching))
           LazyRow(
               contentPadding = PaddingValues(horizontal = 16.dp),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            items(continueWatching, key = { "cw_${it.episodeId}" }) { item ->
+            items(continueWatching, key = { "cw_${it.episodeId}" }, contentType = { "cw" }) { item ->
               ContinueWatchingCard(item = item, onClick = { onOpenEpisode(item.episodeId) })
             }
           }
@@ -183,7 +196,7 @@ private fun HomeContent(
     }
 
     if (data.trending.isNotEmpty()) {
-      item(key = "top_trending") {
+      item(key = "top_trending", contentType = "trending_row") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           SectionHeader(
               title = stringResource(R.string.home_top_trending),
@@ -193,7 +206,7 @@ private fun HomeContent(
               contentPadding = PaddingValues(horizontal = 12.dp),
               horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            itemsIndexed(data.trending, key = { _, card -> "tr_${card.id}" }) { index, card ->
+            itemsIndexed(data.trending, key = { _, card -> "tr_${card.id}" }, contentType = { _, _ -> "tr" }) { index, card ->
               TrendingRankCard(
                   item = card,
                   rank = index + 1,
@@ -206,19 +219,19 @@ private fun HomeContent(
     }
 
     if (genres.isNotEmpty()) {
-      item(key = "genre_chips") {
+      item(key = "genre_chips", contentType = "genre_row") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           SectionHeader(title = stringResource(R.string.home_browse_genres))
           LazyRow(
               contentPadding = PaddingValues(horizontal = 16.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            items(genres, key = { "hg_$it" }) { genre ->
+            items(genres, key = { "hg_$it" }, contentType = { "genre" }) { genre ->
               FilterChip(
                   selected = false,
                   onClick = { onOpenExplore(ExploreFilter(genre = genre)) },
                   label = { Text(genre, style = MaterialTheme.typography.labelLarge) },
-                  shape = RoundedCornerShape(10.dp),
+                  shape = GenreChipShape,
                   colors =
                       FilterChipDefaults.filterChipColors(
                           containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -232,13 +245,19 @@ private fun HomeContent(
       }
     }
 
-    items(data.sections, key = { "sec_${it.key}_${it.cat ?: 0}_${it.title}" }) { section ->
+    items(
+        items = data.sections,
+        key = { "sec_${it.key}_${it.cat ?: 0}_${it.title}" },
+        contentType = { "poster_row" },
+    ) { section ->
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val seeAllFilter =
-            when (section.key) {
-              "cat" -> ExploreFilter(cat = section.cat)
-              "top" -> ExploreFilter(sort = "top")
-              else -> ExploreFilter(sort = "new")
+            remember(section.key, section.cat) {
+              when (section.key) {
+                "cat" -> ExploreFilter(cat = section.cat)
+                "top" -> ExploreFilter(sort = "top")
+                else -> ExploreFilter(sort = "new")
+              }
             }
         SectionHeader(
             title = section.title,
@@ -248,7 +267,7 @@ private fun HomeContent(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          items(section.items, key = { "s_${section.title}_${it.id}" }) { card ->
+          items(section.items, key = { "s_${section.title}_${it.id}" }, contentType = { "poster" }) { card ->
             AnimePosterCard(
                 item = card,
                 onClick = { onOpenAnime(card.id) },
@@ -268,11 +287,15 @@ private fun HeroSlider(
 ) {
   val pagerState = rememberPagerState(pageCount = { items.size })
 
-  LaunchedEffect(pagerState.settledPage, items.size) {
+  // Keep auto-scroll outside composition reads so swiping never recomposes the pager.
+  LaunchedEffect(pagerState, items.size) {
     if (items.size <= 1) return@LaunchedEffect
-    delay(5_000L)
-    if (!pagerState.isScrollInProgress) {
-      pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
+    while (true) {
+      delay(5_000L)
+      if (!pagerState.isScrollInProgress && items.size > 1) {
+        val next = (pagerState.currentPage + 1) % items.size
+        runCatching { pagerState.animateScrollToPage(next) }
+      }
     }
   }
 
@@ -282,114 +305,104 @@ private fun HeroSlider(
   ) {
     HorizontalPager(
         state = pagerState,
+        key = { idx -> items.getOrNull(idx)?.let { "${it.animeId ?: 0}_${it.title}_$idx" } ?: idx },
+        beyondViewportPageCount = 1,
         contentPadding = PaddingValues(horizontal = 16.dp),
         pageSpacing = 12.dp,
         modifier = Modifier.fillMaxWidth().widthIn(max = 820.dp),
     ) { page ->
       val hero = items[page]
-      Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      Box(
           modifier =
               Modifier.fillMaxWidth()
                   .aspectRatio(16f / 9f)
-                  .clip(RoundedCornerShape(16.dp))
+                  .clip(HeroCardShape)
+                  .background(MaterialTheme.colorScheme.surfaceContainer)
+                  .border(1.dp, MaterialTheme.colorScheme.outlineVariant, HeroCardShape)
                   .clickable { onHeroClick(hero) }
                   .testTag("hero_slide_$page"),
       ) {
-        Box(Modifier.fillMaxSize()) {
-          AnimeImage(
-              model = hero.image,
-              contentDescription = hero.title,
-              placeholderRes = R.drawable.img_empty_cinema_1797555400015,
-              modifier = Modifier.fillMaxSize(),
-          )
-          Box(
-              modifier =
-                  Modifier.fillMaxSize()
-                      .background(
-                          Brush.verticalGradient(
-                              0.0f to Color(0x180B0B12),
-                              0.45f to Color(0x550B0B12),
-                              1.0f to ObsidianBg.copy(alpha = 0.96f),
-                          )
-                      )
-          )
-          // Top badges.
-          Row(
-              modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (hero.type.isNotBlank()) {
-              Box(
-                  modifier =
-                      Modifier.clip(RoundedCornerShape(6.dp))
-                          .background(MaterialTheme.colorScheme.primary)
-                          .padding(horizontal = 8.dp, vertical = 3.dp)
-              ) {
-                Text(
-                    text = hero.type.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-              }
-            }
-            if (hero.rating > 0.0) {
-              Row(
-                  modifier =
-                      Modifier.clip(RoundedCornerShape(6.dp))
-                          .background(Color(0xD00B0B12))
-                          .padding(horizontal = 7.dp, vertical = 3.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(Icons.Rounded.Star, null, tint = StarGold, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = "%.1f".format(hero.rating),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                )
-              }
+        AnimeImage(
+            model = hero.image,
+            contentDescription = hero.title,
+            sizePreset = ImageSizePreset.BANNER,
+            placeholderRes = R.drawable.img_empty_cinema_1797555400015,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(modifier = Modifier.fillMaxSize().background(HeroScrim))
+        // Top badges.
+        Row(
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (hero.type.isNotBlank()) {
+            Box(
+                modifier =
+                    Modifier.clip(HeroBadgeShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+              Text(
+                  text = hero.type.uppercase(),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onPrimary,
+              )
             }
           }
-
-          // Bottom title & description & CTA.
-          Row(
-              modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
-              verticalAlignment = Alignment.Bottom,
-              horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+          if (hero.rating > 0.0) {
+            Row(
+                modifier =
+                    Modifier.clip(HeroBadgeShape)
+                        .background(Color(0xD00B0B12))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Rounded.Star, null, tint = StarGold, modifier = Modifier.size(12.dp))
+              Spacer(Modifier.width(3.dp))
               Text(
-                  text = hero.title,
-                  style = MaterialTheme.typography.titleLarge,
+                  text = "%.1f".format(hero.rating),
+                  style = MaterialTheme.typography.labelSmall,
                   color = Color.White,
+              )
+            }
+          }
+        }
+
+        // Bottom title & description & CTA.
+        Row(
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = hero.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hero.desc.isNotBlank()) {
+              Spacer(Modifier.height(3.dp))
+              Text(
+                  text = hero.desc,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = Color.White.copy(alpha = 0.78f),
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
               )
-              if (hero.desc.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = hero.desc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-              }
             }
-            Button(
-                onClick = { onHeroClick(hero) },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier.height(48.dp),
-            ) {
-              Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(2.dp))
-              Text(stringResource(R.string.action_watch), style = MaterialTheme.typography.labelLarge)
-            }
+          }
+          Button(
+              onClick = { onHeroClick(hero) },
+              shape = GenreChipShape,
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+              modifier = Modifier.height(48.dp),
+          ) {
+            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(2.dp))
+            Text(stringResource(R.string.action_watch), style = MaterialTheme.typography.labelLarge)
           }
         }
       }
@@ -397,21 +410,27 @@ private fun HeroSlider(
 
     if (items.size > 1) {
       Spacer(Modifier.height(10.dp))
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        repeat(items.size) { idx ->
-          val active = idx == pagerState.currentPage
-          Box(
-              modifier =
-                  Modifier.height(6.dp)
-                      .width(if (active) 20.dp else 6.dp)
-                      .clip(CircleShape)
-                      .background(
-                          if (active) MaterialTheme.colorScheme.primary
-                          else MaterialTheme.colorScheme.outline
-                      )
-          )
-        }
-      }
+      HeroPagerIndicators(pagerState = pagerState, count = items.size)
+    }
+  }
+}
+
+@Composable
+private fun HeroPagerIndicators(pagerState: PagerState, count: Int) {
+  val currentPage = pagerState.currentPage
+  Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    repeat(count) { idx ->
+      val active = idx == currentPage
+      Box(
+          modifier =
+              Modifier.height(6.dp)
+                  .width(if (active) 20.dp else 6.dp)
+                  .clip(CircleShape)
+                  .background(
+                      if (active) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.outline
+                  )
+      )
     }
   }
 }

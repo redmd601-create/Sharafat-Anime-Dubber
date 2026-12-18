@@ -47,9 +47,17 @@ class AnimeRepository(
     return entry.value as? T
   }
 
+  @Suppress("UNCHECKED_CAST")
+  private fun <T : Any> peekMemAny(key: String): T? = memCache[key]?.value as? T
+
   private fun putMem(key: String, value: Any) {
     memCache[key] = MemEntry(value, System.currentTimeMillis())
   }
+
+  fun peekMemHome(): HomeData? = peekMemAny("home")
+  fun peekMemGenres(): List<String>? = peekMemAny("genres")
+  fun peekMemAnime(id: Int): AnimeDetailData? = peekMemAny("anime:$id")
+  fun peekMemEpisode(id: Int): EpisodeWatchData? = peekMemAny("episode:$id")
 
   val siteConfigFlow: Flow<SiteConfig> = preferences.siteConfigFlow
   val userFlow: Flow<UserProfile?> = preferences.userFlow
@@ -57,186 +65,204 @@ class AnimeRepository(
   val recentSearchesFlow: Flow<List<String>> = preferences.recentSearchesFlow
   val guestContinueFlow: Flow<List<ContinueItem>> = preferences.guestContinueFlow
 
-  suspend fun fetchAppConfig(): SiteConfig {
-    val raw = network.get("app_config")
-    val parsed = JsonParsers.parseSiteConfig(raw)
-    preferences.saveSiteConfig(parsed)
-    return parsed
-  }
+  suspend fun fetchAppConfig(): SiteConfig =
+      withContext(Dispatchers.IO) {
+        val raw = network.get("app_config")
+        val parsed = JsonParsers.parseSiteConfig(raw)
+        preferences.saveSiteConfig(parsed)
+        parsed
+      }
 
   suspend fun pingDiagnostics(): PingDiagnostics = network.pingWithDiagnostics()
 
-  suspend fun getCachedHome(): HomeData? {
-    val entity = cacheDao.get("home") ?: return null
-    return runCatching { JsonParsers.parseHome(entity.json) }.getOrNull()
-  }
-
-  suspend fun getHome(forceRefresh: Boolean = false): CachedResult<HomeData> {
-    if (!forceRefresh) {
-      getMem<HomeData>("home", AppConfig.CACHE_TTL_HOME_MS)?.let {
-        return CachedResult(it, fromOfflineCache = false)
+  suspend fun getCachedHome(): HomeData? =
+      withContext(Dispatchers.IO) {
+        val entity = cacheDao.get("home") ?: return@withContext null
+        runCatching { JsonParsers.parseHome(entity.json) }.getOrNull()?.also { putMem("home", it) }
       }
-    }
-    return try {
-      val raw = network.get("home")
-      val parsed = JsonParsers.parseHome(raw)
-      putMem("home", parsed)
-      cacheDao.put(ApiCacheEntity("home", raw, System.currentTimeMillis()))
-      CachedResult(parsed, fromOfflineCache = false)
-    } catch (e: HostBlockedException) {
-      throw e
-    } catch (e: Exception) {
-      val cached = getCachedHome()
-      if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
-    }
-  }
 
-  suspend fun getCategories(forceRefresh: Boolean = false): CachedResult<CategoriesData> {
-    if (!forceRefresh) {
-      getMem<CategoriesData>("categories", AppConfig.CACHE_TTL_HOME_MS)?.let {
-        return CachedResult(it, fromOfflineCache = false)
+  suspend fun getCachedGenres(): List<String>? =
+      withContext(Dispatchers.IO) {
+        val entity = cacheDao.get("genres") ?: return@withContext null
+        runCatching { JsonParsers.parseGenres(entity.json) }.getOrNull()?.also { putMem("genres", it) }
       }
-    }
-    return try {
-      val raw = network.get("categories")
-      val parsed = JsonParsers.parseCategories(raw)
-      putMem("categories", parsed)
-      cacheDao.put(ApiCacheEntity("categories", raw, System.currentTimeMillis()))
-      CachedResult(parsed, fromOfflineCache = false)
-    } catch (e: HostBlockedException) {
-      throw e
-    } catch (e: Exception) {
-      val entity = cacheDao.get("categories")
-      val cached = entity?.let { runCatching { JsonParsers.parseCategories(it.json) }.getOrNull() }
-      if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
-    }
-  }
 
-  suspend fun getGenres(forceRefresh: Boolean = false): CachedResult<List<String>> {
-    if (!forceRefresh) {
-      getMem<List<String>>("genres", AppConfig.CACHE_TTL_HOME_MS)?.let {
-        return CachedResult(it, fromOfflineCache = false)
+  suspend fun getHome(forceRefresh: Boolean = false): CachedResult<HomeData> =
+      withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+          getMem<HomeData>("home", AppConfig.CACHE_TTL_HOME_MS)?.let {
+            return@withContext CachedResult(it, fromOfflineCache = false)
+          }
+        }
+        try {
+          val raw = network.get("home")
+          val parsed = JsonParsers.parseHome(raw)
+          putMem("home", parsed)
+          cacheDao.put(ApiCacheEntity("home", raw, System.currentTimeMillis()))
+          CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: HostBlockedException) {
+          throw e
+        } catch (e: Exception) {
+          val cached = getCachedHome()
+          if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
+        }
       }
-    }
-    return try {
-      val raw = network.get("genres")
-      val parsed = JsonParsers.parseGenres(raw)
-      putMem("genres", parsed)
-      cacheDao.put(ApiCacheEntity("genres", raw, System.currentTimeMillis()))
-      CachedResult(parsed, fromOfflineCache = false)
-    } catch (e: HostBlockedException) {
-      throw e
-    } catch (e: Exception) {
-      val entity = cacheDao.get("genres")
-      val cached = entity?.let { runCatching { JsonParsers.parseGenres(it.json) }.getOrNull() }
-      if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
-    }
-  }
+
+  suspend fun getCategories(forceRefresh: Boolean = false): CachedResult<CategoriesData> =
+      withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+          getMem<CategoriesData>("categories", AppConfig.CACHE_TTL_HOME_MS)?.let {
+            return@withContext CachedResult(it, fromOfflineCache = false)
+          }
+        }
+        try {
+          val raw = network.get("categories")
+          val parsed = JsonParsers.parseCategories(raw)
+          putMem("categories", parsed)
+          cacheDao.put(ApiCacheEntity("categories", raw, System.currentTimeMillis()))
+          CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: HostBlockedException) {
+          throw e
+        } catch (e: Exception) {
+          val entity = cacheDao.get("categories")
+          val cached = entity?.let { runCatching { JsonParsers.parseCategories(it.json) }.getOrNull() }
+          if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
+        }
+      }
+
+  suspend fun getGenres(forceRefresh: Boolean = false): CachedResult<List<String>> =
+      withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+          getMem<List<String>>("genres", AppConfig.CACHE_TTL_HOME_MS)?.let {
+            return@withContext CachedResult(it, fromOfflineCache = false)
+          }
+        }
+        try {
+          val raw = network.get("genres")
+          val parsed = JsonParsers.parseGenres(raw)
+          putMem("genres", parsed)
+          cacheDao.put(ApiCacheEntity("genres", raw, System.currentTimeMillis()))
+          CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: HostBlockedException) {
+          throw e
+        } catch (e: Exception) {
+          val cached = getCachedGenres()
+          if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
+        }
+      }
 
   suspend fun browse(
       filter: ExploreFilter = ExploreFilter(),
       query: String? = null,
       page: Int = 1,
       forceRefresh: Boolean = false,
-  ): BrowseResponse {
-    val cleanQuery = query?.trim()?.takeIf { it.isNotEmpty() }
-    val key = if (cleanQuery != null) "search|$cleanQuery|p=$page" else filter.cacheKey(page)
-    if (!forceRefresh) {
-      getMem<BrowseResponse>(key, AppConfig.CACHE_TTL_BROWSE_MS)?.let { return it }
-    }
-    val params =
-        buildMap<String, String?> {
-          if (cleanQuery != null) put("q", cleanQuery)
-          if (filter.trending) put("trending", "1")
-          filter.cat?.let { put("cat", it.toString()) }
-          filter.genre?.takeIf { it.isNotBlank() }?.let { put("genre", it) }
-          filter.type?.takeIf { it.isNotBlank() }?.let { put("type", it) }
-          filter.status?.takeIf { it.isNotBlank() }?.let { put("status", it) }
-          put("sort", filter.sort.ifBlank { "new" })
-          put("page", page.toString())
+  ): BrowseResponse =
+      withContext(Dispatchers.IO) {
+        val cleanQuery = query?.trim()?.takeIf { it.isNotEmpty() }
+        val key = if (cleanQuery != null) "search|$cleanQuery|p=$page" else filter.cacheKey(page)
+        if (!forceRefresh) {
+          getMem<BrowseResponse>(key, AppConfig.CACHE_TTL_BROWSE_MS)?.let { return@withContext it }
         }
-    val raw = network.get("browse", params)
-    val parsed = JsonParsers.parseBrowse(raw)
-    putMem(key, parsed)
-    return parsed
-  }
-
-  suspend fun getCachedAnime(id: Int): AnimeDetailData? {
-    val entity = cacheDao.get("anime:$id") ?: return null
-    return runCatching { JsonParsers.parseAnimeDetail(entity.json) }.getOrNull()
-  }
-
-  suspend fun getAnime(id: Int, forceRefresh: Boolean = false): CachedResult<AnimeDetailData> {
-    val key = "anime:$id"
-    if (!forceRefresh) {
-      getMem<AnimeDetailData>(key, AppConfig.CACHE_TTL_ANIME_MS)?.let {
-        return CachedResult(it, fromOfflineCache = false)
+        val params =
+            buildMap<String, String?> {
+              if (cleanQuery != null) put("q", cleanQuery)
+              if (filter.trending) put("trending", "1")
+              filter.cat?.let { put("cat", it.toString()) }
+              filter.genre?.takeIf { it.isNotBlank() }?.let { put("genre", it) }
+              filter.type?.takeIf { it.isNotBlank() }?.let { put("type", it) }
+              filter.status?.takeIf { it.isNotBlank() }?.let { put("status", it) }
+              put("sort", filter.sort.ifBlank { "new" })
+              put("page", page.toString())
+            }
+        val raw = network.get("browse", params)
+        val parsed = JsonParsers.parseBrowse(raw)
+        putMem(key, parsed)
+        parsed
       }
-    }
-    return try {
-      val raw = network.get("anime", mapOf("id" to id.toString()))
-      val parsed = JsonParsers.parseAnimeDetail(raw)
-      putMem(key, parsed)
-      cacheDao.put(ApiCacheEntity(key, raw, System.currentTimeMillis()))
-      CachedResult(parsed, fromOfflineCache = false)
-    } catch (e: HostBlockedException) {
-      throw e
-    } catch (e: Exception) {
-      val cached = getCachedAnime(id)
-      if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
-    }
-  }
 
-  suspend fun getCachedEpisode(id: Int): EpisodeWatchData? {
-    val entity = cacheDao.get("episode:$id") ?: return null
-    return runCatching { JsonParsers.parseEpisodeWatch(entity.json) }.getOrNull()
-  }
-
-  suspend fun getEpisode(id: Int, forceRefresh: Boolean = false): CachedResult<EpisodeWatchData> {
-    val key = "episode:$id"
-    if (!forceRefresh) {
-      getMem<EpisodeWatchData>(key, AppConfig.CACHE_TTL_HOME_MS)?.let {
-        return CachedResult(it, fromOfflineCache = false)
+  suspend fun getCachedAnime(id: Int): AnimeDetailData? =
+      withContext(Dispatchers.IO) {
+        val entity = cacheDao.get("anime:$id") ?: return@withContext null
+        runCatching { JsonParsers.parseAnimeDetail(entity.json) }.getOrNull()?.also { putMem("anime:$id", it) }
       }
-    }
-    return try {
-      val raw = network.get("episode", mapOf("id" to id.toString()))
-      val parsed = JsonParsers.parseEpisodeWatch(raw)
-      putMem(key, parsed)
-      cacheDao.put(ApiCacheEntity(key, raw, System.currentTimeMillis()))
-      CachedResult(parsed, fromOfflineCache = false)
-    } catch (e: HostBlockedException) {
-      throw e
-    } catch (e: Exception) {
-      val cached = getCachedEpisode(id)
-      if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
-    }
-  }
 
-  suspend fun getLatest(since: String?): LatestData {
-    val params = if (!since.isNullOrBlank()) mapOf("since" to since) else emptyMap()
-    val raw = network.get("latest", params)
-    return JsonParsers.parseLatest(raw)
-  }
-
-  suspend fun getContinueWatching(): List<ContinueItem> {
-    val token = preferences.getToken()
-    return if (!token.isNullOrBlank()) {
-      try {
-        val raw = network.get("continue")
-        JsonParsers.parseContinueList(raw)
-      } catch (_: Exception) {
-        preferences.getGuestContinue()
+  suspend fun getAnime(id: Int, forceRefresh: Boolean = false): CachedResult<AnimeDetailData> =
+      withContext(Dispatchers.IO) {
+        val key = "anime:$id"
+        if (!forceRefresh) {
+          getMem<AnimeDetailData>(key, AppConfig.CACHE_TTL_ANIME_MS)?.let {
+            return@withContext CachedResult(it, fromOfflineCache = false)
+          }
+        }
+        try {
+          val raw = network.get("anime", mapOf("id" to id.toString()))
+          val parsed = JsonParsers.parseAnimeDetail(raw)
+          putMem(key, parsed)
+          cacheDao.put(ApiCacheEntity(key, raw, System.currentTimeMillis()))
+          CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: HostBlockedException) {
+          throw e
+        } catch (e: Exception) {
+          val cached = getCachedAnime(id)
+          if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
+        }
       }
-    } else {
-      preferences.getGuestContinue()
-    }
-  }
 
-  suspend fun getSaved(): SavedData {
-    val raw = network.get("saved")
-    return JsonParsers.parseSaved(raw)
-  }
+  suspend fun getCachedEpisode(id: Int): EpisodeWatchData? =
+      withContext(Dispatchers.IO) {
+        val entity = cacheDao.get("episode:$id") ?: return@withContext null
+        runCatching { JsonParsers.parseEpisodeWatch(entity.json) }.getOrNull()?.also { putMem("episode:$id", it) }
+      }
+
+  suspend fun getEpisode(id: Int, forceRefresh: Boolean = false): CachedResult<EpisodeWatchData> =
+      withContext(Dispatchers.IO) {
+        val key = "episode:$id"
+        if (!forceRefresh) {
+          getMem<EpisodeWatchData>(key, AppConfig.CACHE_TTL_HOME_MS)?.let {
+            return@withContext CachedResult(it, fromOfflineCache = false)
+          }
+        }
+        try {
+          val raw = network.get("episode", mapOf("id" to id.toString()))
+          val parsed = JsonParsers.parseEpisodeWatch(raw)
+          putMem(key, parsed)
+          cacheDao.put(ApiCacheEntity(key, raw, System.currentTimeMillis()))
+          CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: HostBlockedException) {
+          throw e
+        } catch (e: Exception) {
+          val cached = getCachedEpisode(id)
+          if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
+        }
+      }
+
+  suspend fun getLatest(since: String?): LatestData =
+      withContext(Dispatchers.IO) {
+        val params = if (!since.isNullOrBlank()) mapOf("since" to since) else emptyMap()
+        val raw = network.get("latest", params)
+        JsonParsers.parseLatest(raw)
+      }
+
+  suspend fun getContinueWatching(): List<ContinueItem> =
+      withContext(Dispatchers.IO) {
+        val token = preferences.getToken()
+        if (!token.isNullOrBlank()) {
+          try {
+            val raw = network.get("continue")
+            JsonParsers.parseContinueList(raw)
+          } catch (_: Exception) {
+            preferences.getGuestContinue()
+          }
+        } else {
+          preferences.getGuestContinue()
+        }
+      }
+
+  suspend fun getSaved(): SavedData =
+      withContext(Dispatchers.IO) {
+        val raw = network.get("saved")
+        JsonParsers.parseSaved(raw)
+      }
 
   suspend fun fetchMe(): UserProfile? {
     val raw = network.get("me")

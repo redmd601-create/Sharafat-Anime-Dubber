@@ -58,7 +58,9 @@ import com.example.ui.components.SkeletonPulseBox
 import com.example.viewmodel.ExploreUiState
 
 private val ANIME_TYPES = listOf(null to "All types", "TV" to "TV", "Movie" to "Movie", "OVA" to "OVA", "ONA" to "ONA", "Special" to "Special")
+private val ANIME_TYPE_LABELS = ANIME_TYPES.map { it.second }
 private val SORT_OPTIONS = listOf("new" to "Newest", "top" to "Top rated", "views" to "Most viewed", "az" to "A–Z")
+private val SORT_OPTION_LABELS = SORT_OPTIONS.map { it.second }
 
 @Composable
 fun ExploreScreen(
@@ -95,7 +97,7 @@ fun ExploreScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      item(key = "cat_all") {
+      item(key = "cat_all", contentType = "chip") {
         val selected = !filter.trending && filter.cat == null
         NeonChip(
             label = stringResource(R.string.explore_all),
@@ -104,7 +106,7 @@ fun ExploreScreen(
         )
       }
       if (uiState.categories.trending > 0) {
-        item(key = "cat_trending") {
+        item(key = "cat_trending", contentType = "chip") {
           NeonChip(
               label = stringResource(R.string.home_top_trending),
               selected = filter.trending,
@@ -112,7 +114,7 @@ fun ExploreScreen(
           )
         }
       }
-      items(uiState.categories.categories, key = { "cat_${it.id}" }) { cat ->
+      items(uiState.categories.categories, key = { "cat_${it.id}" }, contentType = { "chip" }) { cat ->
         val label = if (cat.count > 0) "${cat.name} (${cat.count})" else cat.name
         NeonChip(
             label = label,
@@ -135,7 +137,7 @@ fun ExploreScreen(
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        items(uiState.genres, key = { "eg_$it" }) { genre ->
+        items(uiState.genres, key = { "eg_$it" }, contentType = { "chip" }) { genre ->
           NeonChip(
               label = genre,
               selected = filter.genre == genre,
@@ -155,13 +157,13 @@ fun ExploreScreen(
     ) {
       DropdownSelector(
           label = ANIME_TYPES.firstOrNull { it.first == filter.type }?.second ?: "All types",
-          options = ANIME_TYPES.map { it.second },
+          options = ANIME_TYPE_LABELS,
           onSelect = { idx -> onFilterChange(filter.copy(type = ANIME_TYPES[idx].first)) },
           modifier = Modifier.weight(1f).testTag("explore_type_dropdown"),
       )
       DropdownSelector(
           label = SORT_OPTIONS.firstOrNull { it.first == filter.sort }?.second ?: "Newest",
-          options = SORT_OPTIONS.map { it.second },
+          options = SORT_OPTION_LABELS,
           onSelect = { idx -> onFilterChange(filter.copy(sort = SORT_OPTIONS[idx].first)) },
           modifier = Modifier.weight(1f).testTag("explore_sort_dropdown"),
       )
@@ -193,7 +195,7 @@ fun ExploreScreen(
               verticalArrangement = Arrangement.spacedBy(14.dp),
               modifier = Modifier.fillMaxSize(),
           ) {
-            items(columns * 4) {
+            items(columns * 4, contentType = { "skel" }) {
               Column {
                 SkeletonPulseBox(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f), cornerRadius = 12.dp)
                 Spacer(Modifier.height(6.dp))
@@ -227,11 +229,11 @@ fun ExploreScreen(
               verticalArrangement = Arrangement.spacedBy(14.dp),
               modifier = Modifier.fillMaxSize().testTag("explore_grid"),
           ) {
-            items(uiState.items, key = { "ex_${it.id}" }) { card ->
+            items(uiState.items, key = { "ex_${it.id}" }, contentType = { "poster" }) { card ->
               AnimePosterCard(item = card, onClick = { onOpenAnime(card.id) })
             }
             if (uiState.loadingMore) {
-              item(span = { GridItemSpan(columns) }) {
+              item(span = { GridItemSpan(columns) }, contentType = "loader") {
                 Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                   CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                 }

@@ -11,6 +11,8 @@ import com.example.model.EpisodeDetail
 import com.example.model.EpisodeItem
 import com.example.model.EpisodeWatchData
 import com.example.model.WatchAnimeSummary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,10 +35,21 @@ class WatchViewModel(
     private val repo: AnimeRepository,
     private val downloads: EpisodeDownloadManager,
 ) : ViewModel() {
-  private val _state = MutableStateFlow(WatchUiState())
+  private val initial = repo.peekMemEpisode(initialEpisodeId)
+  private val _state =
+      MutableStateFlow(
+          WatchUiState(
+              loading = initial == null,
+              data = initial,
+              selectedSeasonId = initial?.episode?.seasonId,
+              saved = initial?.saved ?: false,
+              resumePositionSec = initial?.position ?: 0,
+          )
+      )
   val state: StateFlow<WatchUiState> = _state.asStateFlow()
 
   private var reportedViewForEpisode: Int? = null
+  private var loadJob: Job? = null
 
   init {
     loadEpisode(initialEpisodeId)
@@ -44,58 +57,85 @@ class WatchViewModel(
 
   fun loadEpisode(episodeId: Int, forceRefresh: Boolean = false) {
     reportedViewForEpisode = null
-    viewModelScope.launch {
-      _state.value = _state.value.copy(loading = true, error = null, hostBlocked = false)
-      val guestList = runCatching { repo.preferences.getGuestContinue() }.getOrDefault(emptyList())
-      val localResume = guestList.firstOrNull { it.episodeId == episodeId }?.position ?: 0
-      val isLoggedIn = !repo.preferences.getToken().isNullOrBlank()
+    loadJob?.cancel()
+    loadJob =
+        viewModelScope.launch {
+          val guestList = runCatching { repo.preferences.getGuestContinue() }.getOrDefault(emptyList())
+          val localResume = guestList.firstOrNull { it.episodeId == episodeId }?.position ?: 0
+          val isLoggedIn = !repo.preferences.getToken().isNullOrBlank()
 
-      try {
-        val res = repo.getEpisode(episodeId, forceRefresh)
-        val resume = if (isLoggedIn && res.data.position > 0) res.data.position else localResume
-        _state.value =
-            WatchUiState(
-                loading = false,
-                data = res.data,
-                selectedSeasonId = res.data.episode.seasonId,
-                saved = res.data.saved,
-                resumePositionSec = resume,
-                fromOfflineCache = res.fromOfflineCache,
-            )
-      } catch (_: HostBlockedException) {
-        val fallback = buildOfflineWatchData(episodeId)
-        if (fallback != null) {
-          _state.value =
-              WatchUiState(
-                  loading = false,
-                  data = fallback,
-                  selectedSeasonId = 0,
-                  resumePositionSec = localResume,
-                  fromOfflineCache = true,
-              )
-        } else {
-          _state.value = _state.value.copy(loading = false, hostBlocked = true)
+          if (!forceRefresh) {
+            val cached = repo.peekMemEpisode(episodeId) ?: repo.getCachedEpisode(episodeId)
+            if (cached != null) {
+              val resume = if (isLoggedIn && cached.position > 0) cached.position else localResume
+              _state.value =
+                  WatchUiState(
+                      loading = false,
+                      data = cached,
+                      selectedSeasonId = cached.episode.seasonId,
+                      saved = cached.saved,
+                      resumePositionSec = resume,
+                  )
+            }
+          }
+
+          val before = _state.value
+          val hasThisEpisode = before.data?.episode?.id == episodeId
+          _state.value = before.copy(loading = !hasThisEpisode, error = null, hostBlocked = false)
+
+          try {
+            val res = repo.getEpisode(episodeId, forceRefresh)
+            val resume = if (isLoggedIn && res.data.position > 0) res.data.position else localResume
+            _state.value =
+                WatchUiState(
+                    loading = false,
+                    data = res.data,
+                    selectedSeasonId = res.data.episode.seasonId,
+                    saved = res.data.saved,
+                    resumePositionSec = resume,
+                    fromOfflineCache = res.fromOfflineCache,
+                )
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: HostBlockedException) {
+            val fallback = buildOfflineWatchData(episodeId)
+            if (fallback != null) {
+              _state.value =
+                  WatchUiState(
+                      loading = false,
+                      data = fallback,
+                      selectedSeasonId = 0,
+                      resumePositionSec = localResume,
+                      fromOfflineCache = true,
+                  )
+            } else {
+              _state.value = _state.value.copy(loading = false, hostBlocked = true)
+            }
+          } catch (e: Exception) {
+            val cur = _state.value
+            if (cur.data?.episode?.id == episodeId) {
+              _state.value = cur.copy(loading = false, fromOfflineCache = true)
+              return@launch
+            }
+            val fallback = buildOfflineWatchData(episodeId)
+            if (fallback != null) {
+              _state.value =
+                  WatchUiState(
+                      loading = false,
+                      data = fallback,
+                      selectedSeasonId = 0,
+                      resumePositionSec = localResume,
+                      fromOfflineCache = true,
+                  )
+            } else {
+              _state.value =
+                  cur.copy(
+                      loading = false,
+                      error = e.message ?: "Could not load episode",
+                  )
+            }
+          }
         }
-      } catch (e: Exception) {
-        val fallback = buildOfflineWatchData(episodeId)
-        if (fallback != null) {
-          _state.value =
-              WatchUiState(
-                  loading = false,
-                  data = fallback,
-                  selectedSeasonId = 0,
-                  resumePositionSec = localResume,
-                  fromOfflineCache = true,
-              )
-        } else {
-          _state.value =
-              _state.value.copy(
-                  loading = false,
-                  error = e.message ?: "Could not load episode",
-              )
-        }
-      }
-    }
   }
 
   private fun buildOfflineWatchData(episodeId: Int): EpisodeWatchData? {

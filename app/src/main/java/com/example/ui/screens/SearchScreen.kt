@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -106,6 +108,8 @@ fun SearchScreen(
               .fillMaxSize()
               .background(MaterialTheme.colorScheme.background)
               .statusBarsPadding()
+              .navigationBarsPadding()
+              .imePadding()
   ) {
     // Search header bar.
     Row(
@@ -159,7 +163,7 @@ fun SearchScreen(
           modifier =
               Modifier.fillMaxSize()
                   .verticalScroll(rememberScrollState())
-                  .padding(horizontal = 16.dp, vertical = 8.dp),
+                  .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
           verticalArrangement = Arrangement.spacedBy(20.dp),
       ) {
         if (recentSearches.isNotEmpty()) {
@@ -268,12 +272,12 @@ fun SearchScreen(
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize().testTag("search_results_grid"),
         ) {
-          items(uiState.items, key = { "sr_${it.id}" }) { card ->
+          items(uiState.items, key = { "sr_${it.id}" }, contentType = { "poster" }) { card ->
             AnimePosterCard(
                 item = card,
                 onClick = {
@@ -283,7 +287,7 @@ fun SearchScreen(
             )
           }
           if (uiState.loadingMore) {
-            item(span = { GridItemSpan(columns) }) {
+            item(span = { GridItemSpan(columns) }, contentType = "loader") {
               Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
               }

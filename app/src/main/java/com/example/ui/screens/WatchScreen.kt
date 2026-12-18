@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +73,8 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.WatchUiState
 import java.io.File
 
+private val WatchEpChipShape = RoundedCornerShape(10.dp)
+
 @Composable
 fun WatchScreen(
     uiState: WatchUiState,
@@ -122,9 +125,9 @@ fun WatchScreen(
   val isSaved = uiState.saved || savedIds.contains(anime.id)
   val dlRecord = downloadsByEpisode[ep.id]
   val localFile =
-      remember(dlRecord) {
-        if (dlRecord?.status == DownloadStatus.DONE) {
-          File(dlRecord.filePath).takeIf { it.exists() && it.length() > 0L }
+      remember(dlRecord?.status, dlRecord?.filePath) {
+        if (dlRecord?.status == DownloadStatus.DONE && dlRecord.filePath.isNotBlank()) {
+          File(dlRecord.filePath)
         } else null
       }
   val isLocalSource = localFile != null
@@ -263,7 +266,7 @@ fun WatchScreen(
           modifier =
               Modifier.fillMaxSize()
                   .verticalScroll(rememberScrollState())
-                  .padding(vertical = 14.dp),
+                  .padding(top = 14.dp, bottom = 56.dp),
           verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         // Episode N heading + anime title.
@@ -414,41 +417,37 @@ fun WatchScreen(
               contentPadding = PaddingValues(horizontal = 16.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            items(seasonEpisodes, key = { "wep_${it.id}" }) { item ->
+            items(seasonEpisodes, key = { "wep_${it.id}" }, contentType = { "wep" }) { item ->
               val selected = item.id == ep.id
               val playable = isOnline || downloadedIds.contains(item.id)
-              Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color =
-                      when {
-                        selected -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.surfaceContainer
-                      },
-                  border =
-                      if (selected) null
-                      else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              Row(
                   modifier =
                       Modifier.widthIn(min = 52.dp)
                           .height(48.dp)
                           .alpha(if (playable) 1f else 0.38f)
-                          .clip(RoundedCornerShape(10.dp))
+                          .clip(WatchEpChipShape)
+                          .background(
+                              if (selected) MaterialTheme.colorScheme.primary
+                              else MaterialTheme.colorScheme.surfaceContainer
+                          )
+                          .then(
+                              if (selected) Modifier
+                              else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, WatchEpChipShape)
+                          )
                           .clickable(enabled = playable && !selected) { onSelectEpisode(item.id) }
+                          .padding(horizontal = 12.dp)
                           .testTag("watch_ep_btn_${item.number}"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.Center,
               ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                  Text(
-                      text = item.number.toString(),
-                      style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                      color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                  )
-                  if (!isOnline && !playable) {
-                    Spacer(Modifier.width(3.dp))
-                    Icon(Icons.Rounded.CloudOff, null, modifier = Modifier.size(12.dp))
-                  }
+                Text(
+                    text = item.number.toString(),
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                )
+                if (!isOnline && !playable) {
+                  Spacer(Modifier.width(3.dp))
+                  Icon(Icons.Rounded.CloudOff, null, modifier = Modifier.size(12.dp))
                 }
               }
             }
@@ -481,7 +480,7 @@ fun WatchScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              items(data.similar, key = { "wsim_${it.id}" }) { card ->
+              items(data.similar, key = { "wsim_${it.id}" }, contentType = { "poster" }) { card ->
                 AnimePosterCard(
                     item = card,
                     onClick = { onOpenAnime(card.id) },

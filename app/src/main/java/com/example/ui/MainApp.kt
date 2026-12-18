@@ -10,8 +10,12 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -75,10 +79,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -96,6 +100,7 @@ import com.example.model.ExploreFilter
 import com.example.model.SiteConfig
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.HostBlockedScreen
+import com.example.ui.components.ImageSizePreset
 import com.example.ui.components.NewEpisodesBanner
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.SetupRequiredScreen
@@ -120,6 +125,8 @@ import com.example.viewmodel.HomeViewModel
 import com.example.viewmodel.SearchViewModel
 import com.example.viewmodel.WatchViewModel
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -159,15 +166,19 @@ private val TOP_TABS =
         TopTab(Routes.ACCOUNT, R.string.nav_account, Icons.Outlined.PersonOutline, Icons.Rounded.Person),
     )
 
+private val TOP_TAB_ROUTES = TOP_TABS.map { it.route }.toSet()
+
 @Composable
 fun MainApp(
     container: AppContainer,
     appViewModel: AppViewModel,
     deepLinks: SharedFlow<DeepLinkTarget>,
 ) {
-  val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
+  val accentHex by
+      remember(appViewModel) { appViewModel.siteConfig.map { it.accent }.distinctUntilChanged() }
+          .collectAsStateWithLifecycle(initialValue = appViewModel.siteConfig.value.accent)
 
-  AnimeNeonTheme(accentHex = siteConfig.accent) {
+  AnimeNeonTheme(accentHex = accentHex) {
     if (appViewModel.setupRequired) {
       SetupRequiredScreen(Modifier.fillMaxSize())
       return@AnimeNeonTheme
@@ -181,30 +192,12 @@ fun MainApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    val user by appViewModel.user.collectAsStateWithLifecycle()
-    val networkState by appViewModel.networkState.collectAsStateWithLifecycle()
-    val wifiOnly by appViewModel.wifiOnly.collectAsStateWithLifecycle()
-    val downloads by appViewModel.downloads.collectAsStateWithLifecycle()
-    val downloadsByEpisode by appViewModel.downloadsByEpisode.collectAsStateWithLifecycle()
-    val totalStorageBytes by appViewModel.totalStorageBytes.collectAsStateWithLifecycle()
-    val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
-    val hostBlocked by appViewModel.hostBlocked.collectAsStateWithLifecycle()
-    val noticeDismissed by appViewModel.noticeDismissed.collectAsStateWithLifecycle()
-    val newEpisodes by appViewModel.newEpisodes.collectAsStateWithLifecycle()
-    val pendingUpdate by appViewModel.pendingUpdate.collectAsStateWithLifecycle()
-    val continueWatching by appViewModel.continueWatching.collectAsStateWithLifecycle()
-    val savedItems by appViewModel.savedItems.collectAsStateWithLifecycle()
-    val savedLoading by appViewModel.savedLoading.collectAsStateWithLifecycle()
-    val savedError by appViewModel.savedError.collectAsStateWithLifecycle()
-    val savedIds by appViewModel.savedIds.collectAsStateWithLifecycle()
-
-    val homeVm: HomeViewModel = viewModel(factory = viewModelFactory { HomeViewModel(container.repository) })
-    val exploreVm: ExploreViewModel = viewModel(factory = viewModelFactory { ExploreViewModel(container.repository) })
-    val accountVm: AccountViewModel = viewModel(factory = viewModelFactory { AccountViewModel(container.repository) })
-
-    val homeState by homeVm.state.collectAsStateWithLifecycle()
-    val exploreState by exploreVm.state.collectAsStateWithLifecycle()
-    val authState by accountVm.authState.collectAsStateWithLifecycle()
+    val homeVm: HomeViewModel =
+        viewModel(factory = remember(container) { viewModelFactory { HomeViewModel(container.repository) } })
+    val exploreVm: ExploreViewModel =
+        viewModel(factory = remember(container) { viewModelFactory { ExploreViewModel(container.repository) } })
+    val accountVm: AccountViewModel =
+        viewModel(factory = remember(container) { viewModelFactory { AccountViewModel(container.repository) } })
 
     var playerFullscreen by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
@@ -230,10 +223,17 @@ fun MainApp(
 
     fun navigateToTab(route: String) {
       playerFullscreen = false
+      if (navController.currentDestination?.route == route) return
       navController.navigate(route) {
         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+      }
+    }
+
+    fun safePopBack() {
+      if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+        navController.popBackStack()
       }
     }
 
@@ -285,24 +285,32 @@ fun MainApp(
       }
     }
 
-    LaunchedEffect(homeState.hostBlocked, exploreState.hostBlocked, authState.hostBlocked) {
-      if (homeState.hostBlocked || exploreState.hostBlocked || authState.hostBlocked) {
-        appViewModel.markHostBlocked(true)
+    // Observe VM side-effect flags without collecting full UI states at the root.
+    LaunchedEffect(homeVm) {
+      homeVm.state.map { it.hostBlocked }.distinctUntilChanged().collect { blocked ->
+        if (blocked) appViewModel.markHostBlocked(true)
       }
     }
-
-    LaunchedEffect(authState.successMessage) {
-      authState.successMessage?.let { msg ->
-        appViewModel.emitMessage(msg)
-        accountVm.clearMessages()
+    LaunchedEffect(exploreVm) {
+      exploreVm.state.map { it.hostBlocked }.distinctUntilChanged().collect { blocked ->
+        if (blocked) appViewModel.markHostBlocked(true)
       }
     }
-
-    val isTopTab = currentRoute in TOP_TABS.map { it.route }
-    val activeDownloadCount =
-        remember(downloads) {
-          downloads.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+    LaunchedEffect(accountVm) {
+      accountVm.authState.map { it.hostBlocked }.distinctUntilChanged().collect { blocked ->
+        if (blocked) appViewModel.markHostBlocked(true)
+      }
+    }
+    LaunchedEffect(accountVm) {
+      accountVm.authState.map { it.successMessage }.distinctUntilChanged().collect { msg ->
+        if (msg != null) {
+          appViewModel.emitMessage(msg)
+          accountVm.clearMessages()
         }
+      }
+    }
+
+    val isTopTab = currentRoute in TOP_TAB_ROUTES
 
     // Back press handling on root tab: double-press to exit.
     BackHandler(enabled = currentRoute == startDestination && !playerFullscreen) {
@@ -316,16 +324,14 @@ fun MainApp(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-      if (hostBlocked && currentRoute != Routes.DOWNLOADS && currentRoute != Routes.DIAGNOSTICS && currentRoute != Routes.SETTINGS) {
-        HostBlockedScreen(
-            onRetry = { appViewModel.retryAfterHostBlock() },
-            onOpenDownloads = {
-              appViewModel.markHostBlocked(false)
-              navigateToTab(Routes.DOWNLOADS)
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-      } else {
+      HostBlockedGate(
+          appViewModel = appViewModel,
+          currentRoute = currentRoute,
+          onOpenDownloads = {
+            appViewModel.markHostBlocked(false)
+            navigateToTab(Routes.DOWNLOADS)
+          },
+      ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val useRail = maxWidth >= 640.dp && isTopTab && !playerFullscreen
           val showBottomBar = !useRail && isTopTab && !playerFullscreen
@@ -336,114 +342,73 @@ fun MainApp(
               snackbarHost = { SnackbarHost(snackbarHostState) },
               topBar = {
                 if (isTopTab && !playerFullscreen) {
-                  Column {
-                    BrandTopBar(
-                        config = siteConfig,
-                        onSearchClick = { navController.navigate(Routes.SEARCH) },
-                    )
-                    if (!networkState.isOnline) {
-                      OfflineBanner(showingCached = currentRoute == Routes.HOME && homeState.fromOfflineCache)
-                    }
-                    newEpisodes?.let { banner ->
-                      NewEpisodesBanner(
-                          count = banner.count,
-                          onClick = {
-                            appViewModel.dismissNewEpisodes()
-                            navController.navigate(Routes.watch(banner.firstItem.episodeId))
-                          },
-                          onDismiss = { appViewModel.dismissNewEpisodes() },
-                      )
-                    }
-                  }
+                  MainTopChrome(
+                      appViewModel = appViewModel,
+                      homeVm = homeVm,
+                      currentRoute = currentRoute,
+                      onSearchClick = { navController.navigate(Routes.SEARCH) { launchSingleTop = true } },
+                      onOpenEpisode = { epId -> navController.navigate(Routes.watch(epId)) },
+                  )
                 }
               },
               bottomBar = {
                 if (showBottomBar) {
-                  Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        windowInsets = WindowInsets.navigationBars,
-                        tonalElevation = 0.dp,
-                    ) {
-                      TOP_TABS.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { navigateToTab(tab.route) },
-                            icon = {
-                              TabIconWithBadge(
-                                  tab = tab,
-                                  selected = selected,
-                                  badgeCount = if (tab.route == Routes.DOWNLOADS) activeDownloadCount else 0,
-                              )
-                            },
-                            label = {
-                              Text(
-                                  text = stringResource(tab.labelRes),
-                                  style = MaterialTheme.typography.labelMedium,
-                                  maxLines = 1,
-                                  overflow = TextOverflow.Ellipsis,
-                              )
-                            },
-                            colors =
-                                NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            modifier = Modifier.testTag("nav_tab_${tab.route}"),
-                        )
-                      }
-                    }
-                  }
+                  MainBottomBar(
+                      appViewModel = appViewModel,
+                      currentRoute = currentRoute,
+                      onSelectTab = ::navigateToTab,
+                  )
                 }
               },
           ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
               if (useRail) {
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxHeight(),
-                ) {
-                  TOP_TABS.forEach { tab ->
-                    val selected = currentRoute == tab.route
-                    NavigationRailItem(
-                        selected = selected,
-                        onClick = { navigateToTab(tab.route) },
-                        icon = {
-                          TabIconWithBadge(
-                              tab = tab,
-                              selected = selected,
-                              badgeCount = if (tab.route == Routes.DOWNLOADS) activeDownloadCount else 0,
-                          )
-                        },
-                        label = { Text(stringResource(tab.labelRes), maxLines = 1) },
-                        colors =
-                            NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                    )
-                  }
-                }
+                MainNavRail(
+                    appViewModel = appViewModel,
+                    currentRoute = currentRoute,
+                    onSelectTab = ::navigateToTab,
+                )
               }
 
               NavHost(
                   navController = navController,
                   startDestination = startDestination,
+                  enterTransition = {
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    if (from in TOP_TAB_ROUTES && to in TOP_TAB_ROUTES) EnterTransition.None
+                    else fadeIn(animationSpec = tween(100))
+                  },
+                  exitTransition = {
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    if (from in TOP_TAB_ROUTES && to in TOP_TAB_ROUTES) ExitTransition.None
+                    else fadeOut(animationSpec = tween(75))
+                  },
+                  popEnterTransition = {
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    if (from in TOP_TAB_ROUTES && to in TOP_TAB_ROUTES) EnterTransition.None
+                    else fadeIn(animationSpec = tween(80))
+                  },
+                  popExitTransition = {
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    if (from in TOP_TAB_ROUTES && to in TOP_TAB_ROUTES) ExitTransition.None
+                    else fadeOut(animationSpec = tween(70))
+                  },
                   modifier = Modifier.weight(1f).fillMaxHeight(),
               ) {
                 composable(Routes.HOME) {
+                  val homeState by homeVm.state.collectAsStateWithLifecycle()
+                  val notice by
+                      remember(appViewModel) { appViewModel.siteConfig.map { it.notice }.distinctUntilChanged() }
+                          .collectAsStateWithLifecycle(initialValue = appViewModel.siteConfig.value.notice)
+                  val noticeDismissed by appViewModel.noticeDismissed.collectAsStateWithLifecycle()
+                  val continueWatching by appViewModel.continueWatching.collectAsStateWithLifecycle()
                   HomeScreen(
                       uiState = homeState,
-                      notice = siteConfig.notice,
+                      notice = notice,
                       noticeDismissed = noticeDismissed,
                       continueWatching = continueWatching,
                       onRefresh = {
@@ -461,6 +426,7 @@ fun MainApp(
                 }
 
                 composable(Routes.EXPLORE) {
+                  val exploreState by exploreVm.state.collectAsStateWithLifecycle()
                   LaunchedEffect(pendingExploreFilter) {
                     pendingExploreFilter?.let {
                       exploreVm.applyFilter(it, force = false)
@@ -478,6 +444,10 @@ fun MainApp(
                 }
 
                 composable(Routes.DOWNLOADS) {
+                  val downloads by appViewModel.downloads.collectAsStateWithLifecycle()
+                  val totalStorageBytes by appViewModel.totalStorageBytes.collectAsStateWithLifecycle()
+                  val networkState by appViewModel.networkState.collectAsStateWithLifecycle()
+                  val wifiOnly by appViewModel.wifiOnly.collectAsStateWithLifecycle()
                   DownloadsScreen(
                       downloads = downloads,
                       totalStorageBytes = totalStorageBytes,
@@ -493,6 +463,10 @@ fun MainApp(
                 }
 
                 composable(Routes.SAVED) {
+                  val user by appViewModel.user.collectAsStateWithLifecycle()
+                  val savedItems by appViewModel.savedItems.collectAsStateWithLifecycle()
+                  val savedLoading by appViewModel.savedLoading.collectAsStateWithLifecycle()
+                  val savedError by appViewModel.savedError.collectAsStateWithLifecycle()
                   SavedScreen(
                       user = user,
                       items = savedItems,
@@ -505,6 +479,8 @@ fun MainApp(
                 }
 
                 composable(Routes.ACCOUNT) {
+                  val user by appViewModel.user.collectAsStateWithLifecycle()
+                  val authState by accountVm.authState.collectAsStateWithLifecycle()
                   AccountScreen(
                       user = user,
                       authState = authState,
@@ -515,8 +491,8 @@ fun MainApp(
                       onUpdatePassword = { o, n, cb -> accountVm.updatePassword(o, n, cb) },
                       onOpenAdminPanel = { openExternalUrl(AppConfig.adminPanelUrl()) },
                       onOpenSaved = { navigateToTab(Routes.SAVED) },
-                      onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                      onShareApp = { shareText(siteConfig.siteName, AppConfig.normalizedBaseUrl()) },
+                      onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
+                      onShareApp = { shareText(appViewModel.siteConfig.value.siteName, AppConfig.normalizedBaseUrl()) },
                       onLogout = { accountVm.logout() },
                       onToast = { appViewModel.emitMessage(it) },
                   )
@@ -524,7 +500,10 @@ fun MainApp(
 
                 composable(Routes.SEARCH) { entry ->
                   val searchVm: SearchViewModel =
-                      viewModel(entry, factory = viewModelFactory { SearchViewModel(container.repository) })
+                      viewModel(
+                          entry,
+                          factory = remember(container) { viewModelFactory { SearchViewModel(container.repository) } },
+                      )
                   val searchState by searchVm.state.collectAsStateWithLifecycle()
                   val recents by searchVm.recentSearches.collectAsStateWithLifecycle()
                   LaunchedEffect(searchState.hostBlocked) {
@@ -533,7 +512,7 @@ fun MainApp(
                   SearchScreen(
                       uiState = searchState,
                       recentSearches = recents,
-                      onBack = { navController.popBackStack() },
+                      onBack = ::safePopBack,
                       onQueryChange = { searchVm.onQueryChange(it) },
                       onSubmit = { searchVm.submitSearch(it) },
                       onRemoveRecent = { searchVm.removeRecent(it) },
@@ -553,10 +532,24 @@ fun MainApp(
                 ) { entry ->
                   val animeId = entry.arguments?.getInt("id") ?: 0
                   val detailVm: DetailViewModel =
-                      viewModel(entry, factory = viewModelFactory { DetailViewModel(animeId, container.repository) })
+                      viewModel(
+                          entry,
+                          factory = remember(animeId, container) { viewModelFactory { DetailViewModel(animeId, container.repository) } },
+                      )
                   val detailState by detailVm.state.collectAsStateWithLifecycle()
-                  val isSaved = savedIds.contains(animeId)
-                  val continueItem = remember(continueWatching, animeId) { continueWatching.firstOrNull { it.animeId == animeId } }
+                  val isSaved by
+                      remember(appViewModel, animeId) {
+                        appViewModel.savedIds.map { it.contains(animeId) }.distinctUntilChanged()
+                      }.collectAsStateWithLifecycle(initialValue = appViewModel.savedIds.value.contains(animeId))
+                  val continueItem by
+                      remember(appViewModel, animeId) {
+                        appViewModel.continueWatching
+                            .map { list -> list.firstOrNull { it.animeId == animeId } }
+                            .distinctUntilChanged()
+                      }.collectAsStateWithLifecycle(
+                          initialValue = appViewModel.continueWatching.value.firstOrNull { it.animeId == animeId }
+                      )
+                  val downloadsByEpisode by appViewModel.downloadsByEpisode.collectAsStateWithLifecycle()
                   LaunchedEffect(detailState.hostBlocked) {
                     if (detailState.hostBlocked) appViewModel.markHostBlocked(true)
                   }
@@ -565,12 +558,12 @@ fun MainApp(
                       isSaved = isSaved,
                       continueItem = continueItem,
                       downloadsByEpisode = downloadsByEpisode,
-                      onBack = { navController.popBackStack() },
+                      onBack = ::safePopBack,
                       onRetry = { detailVm.load(true) },
                       onSelectSeason = { detailVm.selectSeason(it) },
                       onWatchEpisode = { epId -> navController.navigate(Routes.watch(epId)) },
                       onToggleSave = { appViewModel.toggleSave(animeId, isSaved) },
-                      onShare = { title -> shareText(title, AppConfig.shareAnimeUrl(animeId, siteConfig.shareBase)) },
+                      onShare = { title -> shareText(title, AppConfig.shareAnimeUrl(animeId, appViewModel.siteConfig.value.shareBase)) },
                       onDownloadEpisode = { appViewModel.enqueueDownload(it) },
                       onDownloadSeason = { appViewModel.enqueueSeason(it) },
                       onCancelDownload = { appViewModel.cancelDownload(it) },
@@ -592,22 +585,30 @@ fun MainApp(
                   val watchVm: WatchViewModel =
                       viewModel(
                           entry,
-                          factory = viewModelFactory { WatchViewModel(episodeId, container.repository, container.downloads) },
+                          factory =
+                              remember(episodeId, container) {
+                                viewModelFactory { WatchViewModel(episodeId, container.repository, container.downloads) }
+                              },
                       )
                   val watchState by watchVm.state.collectAsStateWithLifecycle()
+                  val isOnline by
+                      remember(appViewModel) { appViewModel.networkState.map { it.isOnline }.distinctUntilChanged() }
+                          .collectAsStateWithLifecycle(initialValue = appViewModel.networkState.value.isOnline)
+                  val savedIds by appViewModel.savedIds.collectAsStateWithLifecycle()
+                  val downloadsByEpisode by appViewModel.downloadsByEpisode.collectAsStateWithLifecycle()
                   LaunchedEffect(watchState.hostBlocked) {
                     if (watchState.hostBlocked) appViewModel.markHostBlocked(true)
                   }
                   WatchScreen(
                       uiState = watchState,
-                      isOnline = networkState.isOnline,
+                      isOnline = isOnline,
                       isFullscreen = playerFullscreen,
                       savedIds = savedIds,
                       downloadsByEpisode = downloadsByEpisode,
                       onFullscreenChange = { playerFullscreen = it },
                       onBack = {
                         playerFullscreen = false
-                        navController.popBackStack()
+                        safePopBack()
                       },
                       onRetry = {
                         val curId = watchState.data?.episode?.id ?: episodeId
@@ -619,7 +620,7 @@ fun MainApp(
                         appViewModel.toggleSave(animeId, currentlySaved) { next -> watchVm.setSaved(next) }
                       },
                       onShareEpisode = { epId, label ->
-                        shareText(label, AppConfig.shareEpisodeUrl(epId, siteConfig.shareBase))
+                        shareText(label, AppConfig.shareEpisodeUrl(epId, appViewModel.siteConfig.value.shareBase))
                       },
                       onReportProgress = { appViewModel.recordLocalProgressImmediate(it) },
                       onReportView = { watchVm.reportViewOnce(it) },
@@ -635,14 +636,16 @@ fun MainApp(
                 }
 
                 composable(Routes.SETTINGS) {
+                  val wifiOnly by appViewModel.wifiOnly.collectAsStateWithLifecycle()
+                  val totalStorageBytes by appViewModel.totalStorageBytes.collectAsStateWithLifecycle()
                   SettingsScreen(
                       wifiOnly = wifiOnly,
                       totalStorageBytes = totalStorageBytes,
-                      onBack = { navController.popBackStack() },
+                      onBack = ::safePopBack,
                       onToggleWifiOnly = { appViewModel.setWifiOnly(it) },
                       onDeleteAllDownloads = { appViewModel.deleteAllDownloads() },
                       onClearCache = { appViewModel.clearCache() },
-                      onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
+                      onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) { launchSingleTop = true } },
                   )
                 }
 
@@ -652,7 +655,7 @@ fun MainApp(
                   DiagnosticsScreen(
                       loading = diagLoading,
                       result = diagResult,
-                      onBack = { navController.popBackStack() },
+                      onBack = ::safePopBack,
                       onRunTest = { accountVm.runDiagnostics() },
                   )
                 }
@@ -662,49 +665,227 @@ fun MainApp(
         }
       }
 
-      // App update dialog (dismissible for 24 h).
-      pendingUpdate?.let { update ->
-        AlertDialog(
-            onDismissRequest = { appViewModel.dismissUpdateFor24h() },
-            title = { Text(stringResource(R.string.update_title)) },
-            text = {
-              Column {
-                Text(
-                    text = stringResource(R.string.update_version_label, update.version),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                if (update.note.isNotBlank()) {
-                  Text(
-                      text = update.note,
-                      style = MaterialTheme.typography.bodyMedium,
-                      modifier = Modifier.padding(top = 8.dp),
-                  )
-                }
-              }
-            },
-            confirmButton = {
-              TextButton(
-                  onClick = {
-                    appViewModel.dismissUpdateFor24h()
-                    openExternalUrl(update.apkUrl)
-                  }
-              ) {
-                Text(stringResource(R.string.action_update))
-              }
-            },
-            dismissButton = {
-              TextButton(onClick = { appViewModel.dismissUpdateFor24h() }) {
-                Text(stringResource(R.string.action_later))
-              }
-            },
-        )
-      }
-
-      // Animated splash overlay fading out into the app.
-      SplashOverlay(visible = showSplash, config = siteConfig)
+      GlobalOverlayHost(
+          appViewModel = appViewModel,
+          onOpenExternalUrl = ::openExternalUrl,
+      )
     }
   }
+}
+
+@Composable
+private fun HostBlockedGate(
+    appViewModel: AppViewModel,
+    currentRoute: String?,
+    onOpenDownloads: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+  val hostBlocked by appViewModel.hostBlocked.collectAsStateWithLifecycle()
+  if (hostBlocked && currentRoute != Routes.DOWNLOADS && currentRoute != Routes.DIAGNOSTICS && currentRoute != Routes.SETTINGS) {
+    HostBlockedScreen(
+        onRetry = { appViewModel.retryAfterHostBlock() },
+        onOpenDownloads = onOpenDownloads,
+        modifier = Modifier.fillMaxSize(),
+    )
+  } else {
+    content()
+  }
+}
+
+@Composable
+private fun MainTopChrome(
+    appViewModel: AppViewModel,
+    homeVm: HomeViewModel,
+    currentRoute: String?,
+    onSearchClick: () -> Unit,
+    onOpenEpisode: (Int) -> Unit,
+) {
+  val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
+  val isOnline by
+      remember(appViewModel) { appViewModel.networkState.map { it.isOnline }.distinctUntilChanged() }
+          .collectAsStateWithLifecycle(initialValue = appViewModel.networkState.value.isOnline)
+  val newEpisodes by appViewModel.newEpisodes.collectAsStateWithLifecycle()
+  val homeFromOfflineCache by
+      remember(homeVm) { homeVm.state.map { it.fromOfflineCache }.distinctUntilChanged() }
+          .collectAsStateWithLifecycle(initialValue = homeVm.state.value.fromOfflineCache)
+
+  Column {
+    BrandTopBar(
+        config = siteConfig,
+        onSearchClick = onSearchClick,
+    )
+    if (!isOnline) {
+      OfflineBanner(showingCached = currentRoute == Routes.HOME && homeFromOfflineCache)
+    }
+    newEpisodes?.let { banner ->
+      NewEpisodesBanner(
+          count = banner.count,
+          onClick = {
+            appViewModel.dismissNewEpisodes()
+            onOpenEpisode(banner.firstItem.episodeId)
+          },
+          onDismiss = { appViewModel.dismissNewEpisodes() },
+      )
+    }
+  }
+}
+
+@Composable
+private fun rememberActiveDownloadCount(appViewModel: AppViewModel): Int {
+  val initial =
+      remember(appViewModel) {
+        appViewModel.downloads.value.count {
+          it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+        }
+      }
+  val count by
+      remember(appViewModel) {
+        appViewModel.downloads
+            .map { list ->
+              list.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
+            }
+            .distinctUntilChanged()
+      }.collectAsStateWithLifecycle(initialValue = initial)
+  return count
+}
+
+@Composable
+private fun MainBottomBar(
+    appViewModel: AppViewModel,
+    currentRoute: String?,
+    onSelectTab: (String) -> Unit,
+) {
+  val activeDownloadCount = rememberActiveDownloadCount(appViewModel)
+  Column {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        windowInsets = WindowInsets.navigationBars,
+        tonalElevation = 0.dp,
+    ) {
+      TOP_TABS.forEach { tab ->
+        val selected = currentRoute == tab.route
+        NavigationBarItem(
+            selected = selected,
+            onClick = { onSelectTab(tab.route) },
+            icon = {
+              TabIconWithBadge(
+                  tab = tab,
+                  selected = selected,
+                  badgeCount = if (tab.route == Routes.DOWNLOADS) activeDownloadCount else 0,
+              )
+            },
+            label = {
+              Text(
+                  text = stringResource(tab.labelRes),
+                  style = MaterialTheme.typography.labelMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+              )
+            },
+            colors =
+                NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            modifier = Modifier.testTag("nav_tab_${tab.route}"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MainNavRail(
+    appViewModel: AppViewModel,
+    currentRoute: String?,
+    onSelectTab: (String) -> Unit,
+) {
+  val activeDownloadCount = rememberActiveDownloadCount(appViewModel)
+  NavigationRail(
+      containerColor = MaterialTheme.colorScheme.surface,
+      modifier = Modifier.fillMaxHeight(),
+  ) {
+    TOP_TABS.forEach { tab ->
+      val selected = currentRoute == tab.route
+      NavigationRailItem(
+          selected = selected,
+          onClick = { onSelectTab(tab.route) },
+          icon = {
+            TabIconWithBadge(
+                tab = tab,
+                selected = selected,
+                badgeCount = if (tab.route == Routes.DOWNLOADS) activeDownloadCount else 0,
+            )
+          },
+          label = { Text(stringResource(tab.labelRes), maxLines = 1) },
+          colors =
+              NavigationRailItemDefaults.colors(
+                  selectedIconColor = MaterialTheme.colorScheme.primary,
+                  selectedTextColor = MaterialTheme.colorScheme.primary,
+                  indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                  unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              ),
+      )
+    }
+  }
+}
+
+@Composable
+private fun GlobalOverlayHost(
+    appViewModel: AppViewModel,
+    onOpenExternalUrl: (String) -> Unit,
+) {
+  val pendingUpdate by appViewModel.pendingUpdate.collectAsStateWithLifecycle()
+  val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
+  val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
+
+  // App update dialog (dismissible for 24 h).
+  pendingUpdate?.let { update ->
+    AlertDialog(
+        onDismissRequest = { appViewModel.dismissUpdateFor24h() },
+        title = { Text(stringResource(R.string.update_title)) },
+        text = {
+          Column {
+            Text(
+                text = stringResource(R.string.update_version_label, update.version),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (update.note.isNotBlank()) {
+              Text(
+                  text = update.note,
+                  style = MaterialTheme.typography.bodyMedium,
+                  modifier = Modifier.padding(top = 8.dp),
+              )
+            }
+          }
+        },
+        confirmButton = {
+          TextButton(
+              onClick = {
+                appViewModel.dismissUpdateFor24h()
+                onOpenExternalUrl(update.apkUrl)
+              }
+          ) {
+            Text(stringResource(R.string.action_update))
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { appViewModel.dismissUpdateFor24h() }) {
+            Text(stringResource(R.string.action_later))
+          }
+        },
+    )
+  }
+
+  // Animated splash overlay fading out into the app.
+  SplashOverlay(visible = showSplash, config = siteConfig)
 }
 
 @Composable
@@ -726,22 +907,14 @@ private fun BrandTopBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         modifier = Modifier.size(34.dp),
     ) {
-      if (config.logo.isNotBlank()) {
-        AnimeImage(
-            model = config.logo,
-            contentDescription = config.siteName,
-            placeholderRes = R.drawable.ic_anime_launcher_1797555399641,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
-        )
-      } else {
-        Image(
-            painter = painterResource(R.drawable.ic_anime_launcher_1797555399641),
-            contentDescription = config.siteName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
-        )
-      }
+      AnimeImage(
+          model = config.logo.ifBlank { null },
+          contentDescription = config.siteName,
+          sizePreset = ImageSizePreset.LOGO,
+          placeholderRes = R.drawable.ic_anime_launcher_1797555399641,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+      )
     }
     Spacer(Modifier.width(10.dp))
     Text(

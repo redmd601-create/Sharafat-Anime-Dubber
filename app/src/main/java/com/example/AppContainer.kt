@@ -7,6 +7,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import coil.size.Precision
 import com.example.data.AnimeRepository
 import com.example.data.NotificationHelper
 import com.example.data.download.EpisodeDownloadManager
@@ -15,9 +16,13 @@ import com.example.data.local.AppPreferences
 import com.example.data.network.ConnectivityObserver
 import com.example.data.network.NetworkClient
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 
 class AppContainer private constructor(context: Context) {
   val appContext: Context = context.applicationContext
@@ -41,6 +46,7 @@ class AppContainer private constructor(context: Context) {
           notifications = notifications,
       )
 
+  private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   val imageLoader: ImageLoader = buildImageLoader()
 
   init {
@@ -48,19 +54,24 @@ class AppContainer private constructor(context: Context) {
   }
 
   private fun buildImageLoader(): ImageLoader {
-    // Clean up legacy cache folder in case an earlier build cached a 200 OK HTML check page.
-    runCatching { File(appContext.cacheDir, "anime_img_cache").deleteRecursively() }
+    // Clean up legacy cache folder in the background so cold start never touches disk on main thread.
+    ioScope.launch { runCatching { File(appContext.cacheDir, "anime_img_cache").deleteRecursively() } }
     return ImageLoader.Builder(appContext)
         .okHttpClient(network.imageClient)
+        .allowHardware(true)
+        .allowRgb565(true)
+        .bitmapFactoryMaxParallelism(2)
+        .precision(Precision.INEXACT)
+        .crossfade(false)
         .memoryCache {
           MemoryCache.Builder(appContext)
-              .maxSizePercent(0.18) // Gentle on 3-4 GB RAM phones.
+              .maxSizePercent(0.20) // Balanced for 3-4 GB RAM phones.
               .build()
         }
         .diskCache {
           DiskCache.Builder()
               .directory(File(appContext.cacheDir, "anime_img_cache_v2"))
-              .maxSizeBytes(80L * 1024L * 1024L)
+              .maxSizeBytes(100L * 1024L * 1024L)
               .build()
         }
         .respectCacheHeaders(false)

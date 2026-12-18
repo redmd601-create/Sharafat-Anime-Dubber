@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,10 +12,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -68,6 +72,7 @@ import com.example.model.ExploreFilter
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.DownloadActionButton
+import com.example.ui.components.ImageSizePreset
 import com.example.ui.components.NetworkErrorView
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.SectionHeader
@@ -76,6 +81,16 @@ import com.example.ui.theme.StarGold
 import com.example.viewmodel.DetailUiState
 import java.text.NumberFormat
 import java.util.Locale
+
+private val DetailBannerScrim =
+    Brush.verticalGradient(
+        0.0f to ObsidianBg.copy(alpha = 0.5f),
+        0.45f to ObsidianBg.copy(alpha = 0.35f),
+        1.0f to ObsidianBg,
+    )
+private val EpisodeRowShape = RoundedCornerShape(12.dp)
+private val EpisodeThumbShape = RoundedCornerShape(9.dp)
+private val EpisodeBadgeShape = RoundedCornerShape(5.dp)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -137,32 +152,24 @@ fun AnimeDetailScreen(
                 downloadUrl = ep.dl,
             )
 
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("anime_detail_list"),
-            contentPadding = PaddingValues(bottom = 32.dp),
+            contentPadding = PaddingValues(bottom = navBottom + 72.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
           // Banner + overlapping poster + title.
-          item(key = "detail_header") {
+          item(key = "detail_header", contentType = "header") {
             Box(modifier = Modifier.fillMaxWidth()) {
               Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
                 AnimeImage(
                     model = anime.banner.ifBlank { anime.poster },
                     contentDescription = anime.title,
+                    sizePreset = ImageSizePreset.BANNER,
                     placeholderRes = R.drawable.img_empty_cinema_1797555400015,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
-                    modifier =
-                        Modifier.fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to ObsidianBg.copy(alpha = 0.5f),
-                                    0.45f to ObsidianBg.copy(alpha = 0.35f),
-                                    1.0f to ObsidianBg,
-                                )
-                            )
-                )
+                Box(modifier = Modifier.fillMaxSize().background(DetailBannerScrim))
               }
 
               Column(modifier = Modifier.fillMaxWidth().padding(top = 128.dp, start = 16.dp, end = 16.dp)) {
@@ -170,13 +177,20 @@ fun AnimeDetailScreen(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                  Surface(
-                      shape = RoundedCornerShape(14.dp),
-                      color = MaterialTheme.colorScheme.surfaceContainer,
-                      border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
-                      modifier = Modifier.width(114.dp).aspectRatio(2f / 3f),
+                  Box(
+                      modifier =
+                          Modifier.width(114.dp)
+                              .aspectRatio(2f / 3f)
+                              .clip(RoundedCornerShape(14.dp))
+                              .background(MaterialTheme.colorScheme.surfaceContainer)
+                              .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
                   ) {
-                    AnimeImage(model = anime.poster, contentDescription = anime.title, modifier = Modifier.fillMaxSize())
+                    AnimeImage(
+                        model = anime.poster,
+                        contentDescription = anime.title,
+                        sizePreset = ImageSizePreset.POSTER,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                   }
                   Column(modifier = Modifier.weight(1f).padding(bottom = 4.dp)) {
                     if (anime.trendingRank != null && anime.trendingRank > 0) {
@@ -226,11 +240,11 @@ fun AnimeDetailScreen(
           }
 
           if (uiState.fromOfflineCache) {
-            item(key = "detail_offline") { OfflineBanner(showingCached = true) }
+            item(key = "detail_offline", contentType = "offline") { OfflineBanner(showingCached = true) }
           }
 
           // Metadata chips.
-          item(key = "detail_chips") {
+          item(key = "detail_chips", contentType = "chips") {
             FlowRow(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -247,7 +261,7 @@ fun AnimeDetailScreen(
           }
 
           // Primary actions: Watch / Continue Ep N, Save, Share, Download season.
-          item(key = "detail_actions") {
+          item(key = "detail_actions", contentType = "actions") {
             val targetEpisodeId = continueItem?.episodeId ?: data.episodes.minByOrNull { it.number }?.id
             val watchLabel =
                 if (continueItem != null) stringResource(R.string.detail_continue_ep, continueItem.number)
@@ -327,7 +341,7 @@ fun AnimeDetailScreen(
 
           // Expandable description.
           if (anime.description.isNotBlank()) {
-            item(key = "detail_desc") {
+            item(key = "detail_desc", contentType = "desc") {
               Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
                     text = anime.description,
@@ -352,7 +366,11 @@ fun AnimeDetailScreen(
           }
 
           // Info card.
-          item(key = "detail_info") {
+          item(key = "detail_info", contentType = "info") {
+            val formattedViews =
+                remember(anime.views) {
+                  if (anime.views > 0L) NumberFormat.getIntegerInstance(Locale.US).format(anime.views) else null
+                }
             val rows =
                 buildList {
                   if (anime.dubBy.isNotBlank()) add(stringResource(R.string.detail_dub_by) to anime.dubBy)
@@ -361,9 +379,7 @@ fun AnimeDetailScreen(
                   if (anime.type.isNotBlank()) add(stringResource(R.string.detail_type) to anime.type)
                   if (anime.status.isNotBlank()) add(stringResource(R.string.detail_status) to anime.status)
                   anime.year?.let { add(stringResource(R.string.detail_year) to it.toString()) }
-                  if (anime.views > 0L) {
-                    add(stringResource(R.string.detail_views) to NumberFormat.getIntegerInstance(Locale.US).format(anime.views))
-                  }
+                  formattedViews?.let { add(stringResource(R.string.detail_views) to it) }
                 }
             if (rows.isNotEmpty()) {
               Surface(
@@ -387,7 +403,7 @@ fun AnimeDetailScreen(
 
           // Genre & category chips.
           if (anime.genres.isNotEmpty() || data.categories.isNotEmpty()) {
-            item(key = "detail_tags") {
+            item(key = "detail_tags", contentType = "tags") {
               FlowRow(
                   modifier = Modifier.padding(horizontal = 16.dp),
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -428,7 +444,7 @@ fun AnimeDetailScreen(
           }
 
           // Episodes header + Season selector dropdown.
-          item(key = "detail_ep_header") {
+          item(key = "detail_ep_header", contentType = "ep_header") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -485,7 +501,7 @@ fun AnimeDetailScreen(
           }
 
           if (seasonEpisodes.isEmpty()) {
-            item(key = "detail_no_eps") {
+            item(key = "detail_no_eps", contentType = "no_eps") {
               Text(
                   text = stringResource(R.string.detail_no_episodes),
                   style = MaterialTheme.typography.bodyMedium,
@@ -494,11 +510,12 @@ fun AnimeDetailScreen(
               )
             }
           } else {
-            items(seasonEpisodes, key = { "ep_${it.id}" }) { ep ->
+            val fallbackThumb = anime.banner.ifBlank { anime.poster }
+            items(seasonEpisodes, key = { "ep_${it.id}" }, contentType = { "episode" }) { ep ->
               val rec = downloadsByEpisode[ep.id]
               EpisodeListRow(
                   episode = ep,
-                  fallbackThumb = anime.banner.ifBlank { anime.poster },
+                  fallbackThumb = fallbackThumb,
                   downloadRecord = rec,
                   onClick = { onWatchEpisode(ep.id) },
                   onDownload = { onDownloadEpisode(toRequest(ep)) },
@@ -511,14 +528,14 @@ fun AnimeDetailScreen(
 
           // More like this.
           if (data.similar.isNotEmpty()) {
-            item(key = "detail_similar") {
-              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "detail_similar", contentType = "similar") {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
                 SectionHeader(title = stringResource(R.string.detail_more_like_this))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  items(data.similar, key = { "sim_${it.id}" }) { card ->
+                  items(data.similar, key = { "sim_${it.id}" }, contentType = { "poster" }) { card ->
                     AnimePosterCard(
                         item = card,
                         onClick = { onOpenAnime(card.id) },
@@ -586,88 +603,85 @@ private fun EpisodeListRow(
     onRetry: () -> Unit,
     onDelete: () -> Unit,
 ) {
-  Surface(
-      shape = RoundedCornerShape(12.dp),
-      color = MaterialTheme.colorScheme.surfaceContainer,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  Row(
       modifier =
           Modifier.fillMaxWidth()
               .padding(horizontal = 16.dp)
-              .clip(RoundedCornerShape(12.dp))
+              .clip(EpisodeRowShape)
+              .background(MaterialTheme.colorScheme.surfaceContainer)
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, EpisodeRowShape)
               .clickable(onClick = onClick)
+              .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
               .testTag("episode_row_${episode.id}"),
+      verticalAlignment = Alignment.CenterVertically,
   ) {
-    Row(
-        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        modifier =
+            Modifier.width(120.dp)
+                .aspectRatio(16f / 9f)
+                .clip(EpisodeThumbShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
+      AnimeImage(
+          model = episode.thumb.ifBlank { fallbackThumb },
+          contentDescription = "Episode ${episode.number}",
+          sizePreset = ImageSizePreset.THUMB,
+          modifier = Modifier.fillMaxSize(),
+      )
       Box(
           modifier =
-              Modifier.width(120.dp)
-                  .aspectRatio(16f / 9f)
-                  .clip(RoundedCornerShape(9.dp))
-                  .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+              Modifier.align(Alignment.TopStart)
+                  .padding(5.dp)
+                  .clip(EpisodeBadgeShape)
+                  .background(Color(0xD80B0B12))
+                  .padding(horizontal = 5.dp, vertical = 2.dp),
       ) {
-        AnimeImage(
-            model = episode.thumb.ifBlank { fallbackThumb },
-            contentDescription = "Episode ${episode.number}",
-            modifier = Modifier.fillMaxSize(),
+        Text(
+            text = stringResource(R.string.detail_ep_short, episode.number),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
         )
+      }
+      if (episode.durationText.isNotBlank()) {
         Box(
             modifier =
-                Modifier.align(Alignment.TopStart)
+                Modifier.align(Alignment.BottomEnd)
                     .padding(5.dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(EpisodeBadgeShape)
                     .background(Color(0xD80B0B12))
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
         ) {
-          Text(
-              text = stringResource(R.string.detail_ep_short, episode.number),
-              style = MaterialTheme.typography.labelSmall,
-              color = Color.White,
-          )
-        }
-        if (episode.durationText.isNotBlank()) {
-          Box(
-              modifier =
-                  Modifier.align(Alignment.BottomEnd)
-                      .padding(5.dp)
-                      .clip(RoundedCornerShape(5.dp))
-                      .background(Color(0xD80B0B12))
-                      .padding(horizontal = 4.dp, vertical = 1.dp),
-          ) {
-            Text(episode.durationText, style = MaterialTheme.typography.labelSmall, color = Color.White)
-          }
+          Text(episode.durationText, style = MaterialTheme.typography.labelSmall, color = Color.White)
         }
       }
-      Spacer(Modifier.width(12.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-            text = stringResource(R.string.detail_episode_n, episode.number),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-        )
-        if (episode.title.isNotBlank()) {
-          Spacer(Modifier.height(2.dp))
-          Text(
-              text = episode.title,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-      DownloadActionButton(
-          record = downloadRecord,
-          hasDownloadLink = episode.dl.isNotBlank(),
-          onDownload = onDownload,
-          onCancel = onCancel,
-          onRetry = onRetry,
-          onPlayOffline = onClick,
-          onDelete = onDelete,
-      )
     }
+    Spacer(Modifier.width(12.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+          text = stringResource(R.string.detail_episode_n, episode.number),
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 1,
+      )
+      if (episode.title.isNotBlank()) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = episode.title,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    DownloadActionButton(
+        record = downloadRecord,
+        hasDownloadLink = episode.dl.isNotBlank(),
+        onDownload = onDownload,
+        onCancel = onCancel,
+        onRetry = onRetry,
+        onPlayOffline = onClick,
+        onDelete = onDelete,
+    )
   }
 }

@@ -107,7 +107,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
       prefs.warmUp()
       val cachedConfig = prefs.getSiteConfig()
       checkUpdate(cachedConfig.update)
-      refreshContinueWatching()
       if (!setupRequired && networkState.value.isOnline) {
         launch { refreshAppConfig() }
         launch { checkNewEpisodes(notify = true) }
@@ -116,7 +115,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
           launch { refreshSaved() }
         }
       }
-      delay(480L)
+      delay(200L)
       _showSplash.value = false
     }
 

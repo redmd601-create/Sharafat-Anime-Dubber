@@ -56,6 +56,7 @@ import com.example.model.DownloadStatus
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.DownloadActionButton
 import com.example.ui.components.IllustratedStateView
+import com.example.ui.components.ImageSizePreset
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusWarning
 
@@ -137,7 +138,7 @@ fun DownloadsScreen(
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        items(grouped, key = { "dlg_${it.first().animeId}" }) { episodes ->
+        items(grouped, key = { "dlg_${it.first().animeId}" }, contentType = { "dl_group" }) { episodes ->
           val first = episodes.first()
           val expanded = expandedMap[first.animeId] ?: (grouped.size <= 3)
           val totalSize = episodes.sumOf { it.sizeBytes }
@@ -170,7 +171,7 @@ fun DownloadsScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.width(50.dp).aspectRatio(2f / 3f),
                 ) {
-                  AnimeImage(model = first.animePosterLocal, contentDescription = first.animeTitle, modifier = Modifier.fillMaxSize())
+                  AnimeImage(model = first.animePosterLocal, contentDescription = first.animeTitle, sizePreset = ImageSizePreset.POSTER, modifier = Modifier.fillMaxSize())
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -218,6 +219,7 @@ fun DownloadsScreen(
                       AnimeImage(
                           model = rec.thumbLocal.ifBlank { rec.animePosterLocal },
                           contentDescription = "Episode ${rec.number}",
+                          sizePreset = ImageSizePreset.THUMB,
                           modifier = Modifier.fillMaxSize(),
                       )
                       if (rec.status == DownloadStatus.DONE) {

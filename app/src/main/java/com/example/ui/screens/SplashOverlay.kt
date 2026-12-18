@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,12 +26,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.SiteConfig
 import com.example.ui.components.AnimeImage
+import com.example.ui.components.ImageSizePreset
 import com.example.ui.theme.ObsidianBg
 
 @Composable
@@ -42,17 +41,18 @@ fun SplashOverlay(
 ) {
   AnimatedVisibility(
       visible = visible,
-      exit = fadeOut(animationSpec = tween(durationMillis = 320)),
+      exit = fadeOut(animationSpec = tween(durationMillis = 180)),
       modifier = Modifier.fillMaxSize(),
   ) {
     Box(
         modifier = Modifier.fillMaxSize().background(ObsidianBg),
         contentAlignment = Alignment.Center,
     ) {
-      Image(
-          painter = painterResource(R.drawable.img_empty_cinema_1797555400015),
+      AnimeImage(
+          model = R.drawable.img_empty_cinema_1797555400015,
           contentDescription = null,
           contentScale = ContentScale.Crop,
+          sizePreset = ImageSizePreset.BANNER,
           modifier = Modifier.fillMaxSize().alpha(0.32f),
       )
       Box(
@@ -75,22 +75,14 @@ fun SplashOverlay(
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
             modifier = Modifier.size(92.dp),
         ) {
-          if (config.logo.isNotBlank()) {
-            AnimeImage(
-                model = config.logo,
-                contentDescription = config.siteName,
-                contentScale = ContentScale.Crop,
-                placeholderRes = R.drawable.ic_anime_launcher_1797555399641,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)),
-            )
-          } else {
-            Image(
-                painter = painterResource(R.drawable.ic_anime_launcher_1797555399641),
-                contentDescription = config.siteName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)),
-            )
-          }
+          AnimeImage(
+              model = config.logo.ifBlank { null },
+              contentDescription = config.siteName,
+              contentScale = ContentScale.Crop,
+              sizePreset = ImageSizePreset.LOGO,
+              placeholderRes = R.drawable.ic_anime_launcher_1797555399641,
+              modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)),
+          )
         }
         Spacer(Modifier.height(20.dp))
         Text(

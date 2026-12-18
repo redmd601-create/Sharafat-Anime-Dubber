@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -95,16 +97,20 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.AppConfig
 import com.example.R
 import com.example.data.formatDuration
 import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.delay
 
 private val PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val PlayerTopScrim = Brush.verticalGradient(listOf(Color(0xC8000000), Color.Transparent))
+private val PlayerBottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xE0000000)))
 
 private enum class SeekFlashSide {
   NONE,
@@ -146,12 +152,16 @@ fun AnimeVideoPlayer(
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(30_000)
-            .setUserAgent(
-                "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            )
+            .setUserAgent(AppConfig.USER_AGENT)
     val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+    val loadControl =
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
+            .build()
     ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        .setLoadControl(loadControl)
+        .setReleaseTimeoutMs(500L)
         .build()
   }
 
@@ -175,16 +185,20 @@ fun AnimeVideoPlayer(
   var viewReportedForEpisode by remember(episodeId) { mutableStateOf(false) }
   var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
-  // Manage fullscreen orientation & system bars cleanly.
+  var wasFullscreen by remember { mutableStateOf(false) }
+
+  // Manage fullscreen orientation & system bars cleanly (skip redundant IPC on initial portrait entry).
   DisposableEffect(activity, isFullscreen) {
     if (activity != null) {
       val window = activity.window
       val controller = WindowCompat.getInsetsController(window, window.decorView)
       if (isFullscreen) {
+        wasFullscreen = true
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-      } else {
+      } else if (wasFullscreen) {
+        wasFullscreen = false
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         controller.show(WindowInsetsCompat.Type.systemBars())
       }
@@ -192,7 +206,7 @@ fun AnimeVideoPlayer(
     onDispose {}
   }
 
-  // Always restore orientation, system bars, keep-awake, and release ExoPlayer on leave.
+  // Stop immediately and defer MediaCodec release so back navigation never stalls.
   DisposableEffect(activity, exoPlayer) {
     onDispose {
       val pos = (exoPlayer.currentPosition / 1000L).toInt().coerceAtLeast(0)
@@ -200,11 +214,17 @@ fun AnimeVideoPlayer(
       if (pos > 0) latestReportProgress(pos, dur)
       activity?.let { act ->
         act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        WindowCompat.getInsetsController(act.window, act.window.decorView)
-            .show(WindowInsetsCompat.Type.systemBars())
+        if (wasFullscreen) {
+          wasFullscreen = false
+          act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+          WindowCompat.getInsetsController(act.window, act.window.decorView)
+              .show(WindowInsetsCompat.Type.systemBars())
+        }
       }
-      exoPlayer.release()
+      exoPlayer.playWhenReady = false
+      exoPlayer.stop()
+      exoPlayer.clearMediaItems()
+      Handler(Looper.getMainLooper()).postDelayed({ runCatching { exoPlayer.release() } }, 60L)
     }
   }
 
@@ -311,13 +331,26 @@ fun AnimeVideoPlayer(
     exoPlayer.playWhenReady = true
   }
 
-  // Poll position & buffered state smoothly while avoiding updates while dragging.
+  val latestControlsVisible by rememberUpdatedState(controlsVisible)
+  val latestIsDragging by rememberUpdatedState(isDragging)
+
+  // Refresh seek bar immediately when controls are revealed.
+  LaunchedEffect(controlsVisible) {
+    if (controlsVisible && !isDragging) {
+      positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+      bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+      val rawDur = exoPlayer.duration
+      if (rawDur != C.TIME_UNSET && rawDur > 0L) durationMs = rawDur
+    }
+  }
+
+  // Poll position only while controls are visible; still track watch time for view/progress reporting.
   LaunchedEffect(exoPlayer, episodeId) {
     var watchedAccumMs = 0L
     var reportAccumMs = 0L
     while (true) {
-      delay(250L)
-      if (!isDragging) {
+      delay(500L)
+      if (latestControlsVisible && !latestIsDragging) {
         val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
         val rawDur = exoPlayer.duration
         positionMs = cur
@@ -325,8 +358,8 @@ fun AnimeVideoPlayer(
         if (rawDur != C.TIME_UNSET && rawDur > 0L) durationMs = rawDur
       }
       if (exoPlayer.isPlaying) {
-        watchedAccumMs += 250L
-        reportAccumMs += 250L
+        watchedAccumMs += 500L
+        reportAccumMs += 500L
         if (!viewReportedForEpisode && watchedAccumMs >= 8_000L) {
           viewReportedForEpisode = true
           latestReportView()
@@ -417,6 +450,7 @@ fun AnimeVideoPlayer(
         update = { view ->
           if (view.player !== exoPlayer) view.player = exoPlayer
         },
+        onRelease = { it.player = null },
         modifier = Modifier.fillMaxSize(),
     )
 
@@ -501,7 +535,7 @@ fun AnimeVideoPlayer(
             modifier =
                 Modifier.fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(Color(0xC8000000), Color.Transparent)))
+                    .background(PlayerTopScrim)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -574,7 +608,7 @@ fun AnimeVideoPlayer(
             modifier =
                 Modifier.fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE0000000))))
+                    .background(PlayerBottomScrim)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
           val displayPos = if (isDragging) dragPositionMs else positionMs

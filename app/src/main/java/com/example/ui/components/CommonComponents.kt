@@ -1,12 +1,8 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,16 +46,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.example.AppConfig
 import com.example.AppContainer
 import com.example.R
@@ -85,50 +82,123 @@ import com.example.ui.theme.StarGold
 import com.example.ui.theme.StatusSuccess
 import java.io.File
 
+enum class ImageSizePreset(val widthPx: Int, val heightPx: Int) {
+  LOGO(128, 128),
+  POSTER(360, 540),
+  THUMB(400, 225),
+  BANNER(960, 540),
+}
+
+private val PlaceholderPainter = ColorPainter(Color(0xFF161622))
+private val CardShape14 = RoundedCornerShape(14.dp)
+private val CardTopClipShape =
+    RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+private val BadgeShape6 = RoundedCornerShape(6.dp)
+private val BadgeShape4 = RoundedCornerShape(4.dp)
+private val PosterBottomScrim =
+    Brush.verticalGradient(colors = listOf(Color.Transparent, Color(0xCC0B0B12)))
+private val BadgeDarkBg = Color(0xCC0B0B12)
+private val RankStroke = Stroke(width = 4f, join = StrokeJoin.Round)
+private val RankBaseStyleNormal =
+    TextStyle(
+        fontFamily = DisplayFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 64.sp,
+        lineHeight = 60.sp,
+        letterSpacing = (-3).sp,
+    )
+private val RankBaseStyleTwoDigit =
+    TextStyle(
+        fontFamily = DisplayFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 48.sp,
+        lineHeight = 60.sp,
+        letterSpacing = (-3).sp,
+    )
+
 @Composable
 fun AnimeImage(
     model: Any?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    placeholderRes: Int = R.drawable.img_poster_placeholder_1797555400617,
+    sizePreset: ImageSizePreset = ImageSizePreset.POSTER,
+    placeholderRes: Int? = null,
+    crossfade: Boolean = false,
 ) {
   val context = LocalContext.current
-  val imageLoader = remember(context) { AppContainer.get(context).imageLoader }
-  val resolvedModel =
-      remember(model) {
-        when (model) {
-          is String -> {
-            val trimmed = model.trim()
-            if (trimmed.isEmpty()) {
-              null
-            } else if (trimmed.startsWith("/") && File(trimmed).exists()) {
-              File(trimmed)
-            } else {
-              AppConfig.resolveMediaUrl(trimmed).ifBlank { null }
+  val appContext = remember(context) { context.applicationContext }
+  val imageLoader = remember(appContext) { AppContainer.get(appContext).imageLoader }
+  val localPrefixes =
+      remember(appContext) {
+        arrayOf(appContext.filesDir.path, appContext.cacheDir.path, "/data/")
+      }
+  var remoteFailed by remember(model) { mutableStateOf(false) }
+
+  val resolvedData =
+      remember(model, remoteFailed, placeholderRes) {
+        if (remoteFailed && placeholderRes != null) {
+          placeholderRes
+        } else {
+          when (model) {
+            is String -> {
+              val trimmed = model.trim()
+              when {
+                trimmed.isEmpty() -> placeholderRes
+                localPrefixes.any { trimmed.startsWith(it) } -> File(trimmed)
+                else -> AppConfig.resolveMediaUrl(trimmed).ifBlank { null } ?: placeholderRes
+              }
             }
+            null -> placeholderRes
+            else -> model
           }
-          else -> model
         }
       }
+
+  val cacheKey =
+      remember(resolvedData, sizePreset) {
+        when (resolvedData) {
+          is String -> "${sizePreset.name}:$resolvedData"
+          is File -> "${sizePreset.name}:${resolvedData.path}"
+          is Int -> "${sizePreset.name}:res:$resolvedData"
+          else -> null
+        }
+      }
+
   val request =
-      remember(resolvedModel, placeholderRes) {
-        ImageRequest.Builder(context)
-            .data(resolvedModel)
-            .crossfade(160)
-            .placeholder(placeholderRes)
-            .error(placeholderRes)
-            .fallback(placeholderRes)
+      remember(appContext, resolvedData, sizePreset, crossfade, cacheKey) {
+        ImageRequest.Builder(appContext)
+            .data(resolvedData)
+            .size(sizePreset.widthPx, sizePreset.heightPx)
+            .scale(Scale.FILL)
+            .precision(Precision.INEXACT)
+            .allowHardware(true)
+            .allowRgb565(true)
+            .crossfade(if (crossfade) 120 else 0)
+            .apply {
+              if (cacheKey != null) {
+                memoryCacheKey(cacheKey)
+              }
+              if (resolvedData is String) {
+                diskCacheKey(resolvedData)
+              }
+            }
             .build()
       }
+
   AsyncImage(
       model = request,
       imageLoader = imageLoader,
       contentDescription = contentDescription,
       modifier = modifier,
       contentScale = contentScale,
-      placeholder = painterResource(placeholderRes),
-      error = painterResource(placeholderRes),
+      placeholder = PlaceholderPainter,
+      error = PlaceholderPainter,
+      fallback = PlaceholderPainter,
+      onError =
+          if (placeholderRes != null && !remoteFailed && resolvedData != placeholderRes) {
+            { remoteFailed = true }
+          } else null,
   )
 }
 
@@ -191,90 +261,87 @@ fun AnimePosterCard(
   Column(
       modifier =
           modifier
-              .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+              .clip(CardTopClipShape)
               .clickable(onClick = onClick)
               .padding(bottom = 2.dp)
               .testTag("anime_card_${item.id}"),
   ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+    Box(
+        modifier =
+            Modifier.fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(CardShape14)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape14),
     ) {
-      Box(Modifier.fillMaxSize()) {
-        AnimeImage(
-            model = item.poster,
-            contentDescription = item.title,
-            modifier = Modifier.fillMaxSize(),
-        )
-        // Subtle bottom scrim for crisp badge legibility (no blur).
+      AnimeImage(
+          model = item.poster,
+          contentDescription = item.title,
+          sizePreset = ImageSizePreset.POSTER,
+          modifier = Modifier.fillMaxSize(),
+      )
+      // Subtle bottom scrim for crisp badge legibility (no blur).
+      Box(
+          modifier =
+              Modifier.fillMaxWidth()
+                  .fillMaxHeight(0.36f)
+                  .align(Alignment.BottomCenter)
+                  .background(PosterBottomScrim)
+      )
+      if (item.rating > 0.0) {
+        Row(
+            modifier =
+                Modifier.align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(BadgeShape6)
+                    .background(BadgeDarkBg)
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+              imageVector = Icons.Rounded.Star,
+              contentDescription = null,
+              tint = StarGold,
+              modifier = Modifier.size(11.dp),
+          )
+          Spacer(Modifier.width(2.dp))
+          Text(
+              text = "%.1f".format(item.rating),
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White,
+          )
+        }
+      }
+      if (item.eps > 0) {
         Box(
             modifier =
-                Modifier.fillMaxWidth()
-                    .fillMaxHeight(0.36f)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xCC0B0B12))
-                        )
-                    )
-        )
-        if (item.rating > 0.0) {
-          Row(
-              modifier =
-                  Modifier.align(Alignment.TopStart)
-                      .padding(6.dp)
-                      .clip(RoundedCornerShape(6.dp))
-                      .background(Color(0xC90B0B12))
-                      .padding(horizontal = 5.dp, vertical = 2.dp),
-              verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-                imageVector = Icons.Rounded.Star,
-                contentDescription = null,
-                tint = StarGold,
-                modifier = Modifier.size(11.dp),
-            )
-            Spacer(Modifier.width(2.dp))
-            Text(
-                text = "%.1f".format(item.rating),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-            )
-          }
+                Modifier.align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(BadgeShape6)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+        ) {
+          Text(
+              text = "${item.eps} EP",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onPrimary,
+          )
         }
-        if (item.eps > 0) {
-          Box(
-              modifier =
-                  Modifier.align(Alignment.BottomStart)
-                      .padding(6.dp)
-                      .clip(RoundedCornerShape(6.dp))
-                      .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f))
-                      .padding(horizontal = 5.dp, vertical = 2.dp),
-          ) {
-            Text(
-                text = "${item.eps} EP",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimary,
-            )
-          }
-        }
-        if (item.type.isNotBlank()) {
-          Box(
-              modifier =
-                  Modifier.align(Alignment.BottomEnd)
-                      .padding(6.dp)
-                      .clip(RoundedCornerShape(6.dp))
-                      .background(Color(0xCC0B0B12))
-                      .padding(horizontal = 5.dp, vertical = 2.dp),
-          ) {
-            Text(
-                text = item.type,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.9f),
-            )
-          }
+      }
+      if (item.type.isNotBlank()) {
+        Box(
+            modifier =
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(BadgeShape6)
+                    .background(BadgeDarkBg)
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+        ) {
+          Text(
+              text = item.type,
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White.copy(alpha = 0.9f),
+          )
         }
       }
     }
@@ -314,8 +381,9 @@ fun TrendingRankCard(
       modifier =
           modifier
               .width(172.dp)
-              .clip(RoundedCornerShape(14.dp))
+              .clip(CardTopClipShape)
               .clickable(onClick = onClick)
+              .padding(bottom = 2.dp)
               .testTag("trending_card_${item.id}"),
       verticalAlignment = Alignment.Bottom,
   ) {
@@ -324,57 +392,54 @@ fun TrendingRankCard(
         contentAlignment = Alignment.BottomCenter,
     ) {
       val rankText = rank.toString()
-      val baseStyle =
-          TextStyle(
-              fontFamily = DisplayFontFamily,
-              fontWeight = FontWeight.Bold,
-              fontSize = if (rank >= 10) 48.sp else 64.sp,
-              lineHeight = 60.sp,
-              letterSpacing = (-3).sp,
-          )
+      val baseStyle = if (rank >= 10) RankBaseStyleTwoDigit else RankBaseStyleNormal
+      val fillStyle = remember(accent, baseStyle) { baseStyle.copy(color = accent.copy(alpha = 0.14f)) }
+      val strokeStyle = remember(accent, baseStyle) { baseStyle.copy(color = accent, drawStyle = RankStroke) }
       // Subtle translucent fill + crisp outlined neon stroke.
       Text(
           text = rankText,
-          style = baseStyle.copy(color = accent.copy(alpha = 0.14f)),
+          style = fillStyle,
           modifier = Modifier.offset(x = 6.dp, y = (-4).dp),
           maxLines = 1,
           softWrap = false,
       )
       Text(
           text = rankText,
-          style =
-              baseStyle.copy(
-                  color = accent,
-                  drawStyle = Stroke(width = 4f, join = StrokeJoin.Round),
-              ),
+          style = strokeStyle,
           modifier = Modifier.offset(x = 6.dp, y = (-4).dp),
           maxLines = 1,
           softWrap = false,
       )
     }
     Column(modifier = Modifier.width(126.dp)) {
-      Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, accent.copy(alpha = if (rank <= 3) 0.55f else 0.2f)),
-          modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+      val borderColor = remember(accent, rank) { accent.copy(alpha = if (rank <= 3) 0.55f else 0.2f) }
+      Box(
+          modifier =
+              Modifier.fillMaxWidth()
+                  .aspectRatio(2f / 3f)
+                  .clip(CardShape14)
+                  .background(MaterialTheme.colorScheme.surfaceContainer)
+                  .border(1.dp, borderColor, CardShape14),
       ) {
-        Box(Modifier.fillMaxSize()) {
-          AnimeImage(model = item.poster, contentDescription = item.title, modifier = Modifier.fillMaxSize())
-          if (item.rating > 0.0) {
-            Row(
-                modifier =
-                    Modifier.align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xD00B0B12))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(Icons.Rounded.Star, null, tint = StarGold, modifier = Modifier.size(11.dp))
-              Spacer(Modifier.width(2.dp))
-              Text("%.1f".format(item.rating), style = MaterialTheme.typography.labelSmall, color = Color.White)
-            }
+        AnimeImage(
+            model = item.poster,
+            contentDescription = item.title,
+            sizePreset = ImageSizePreset.POSTER,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (item.rating > 0.0) {
+          Row(
+              modifier =
+                  Modifier.align(Alignment.TopEnd)
+                      .padding(6.dp)
+                      .clip(BadgeShape6)
+                      .background(BadgeDarkBg)
+                      .padding(horizontal = 5.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Rounded.Star, null, tint = StarGold, modifier = Modifier.size(11.dp))
+            Spacer(Modifier.width(2.dp))
+            Text("%.1f".format(item.rating), style = MaterialTheme.typography.labelSmall, color = Color.White)
           }
         }
       }
@@ -400,81 +465,86 @@ fun ContinueWatchingCard(
       modifier =
           modifier
               .width(210.dp)
-              .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+              .clip(CardTopClipShape)
               .clickable(onClick = onClick)
               .padding(bottom = 2.dp)
               .testTag("continue_card_${item.episodeId}"),
   ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+    Box(
+        modifier =
+            Modifier.fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(CardShape14)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape14),
     ) {
-      Box(Modifier.fillMaxSize()) {
-        AnimeImage(model = item.image, contentDescription = item.title, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Color(0x4A0B0B12)))
+      AnimeImage(
+          model = item.image,
+          contentDescription = item.title,
+          sizePreset = ImageSizePreset.THUMB,
+          modifier = Modifier.fillMaxSize(),
+      )
+      Box(Modifier.fillMaxSize().background(Color(0x4A0B0B12)))
+      Box(
+          modifier =
+              Modifier.size(38.dp)
+                  .align(Alignment.Center)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.primary),
+          contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+            imageVector = Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(22.dp),
+        )
+      }
+      Box(
+          modifier =
+              Modifier.align(Alignment.TopStart)
+                  .padding(8.dp)
+                  .clip(BadgeShape6)
+                  .background(BadgeDarkBg)
+                  .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
+        Text(
+            text = stringResource(R.string.detail_ep_short, item.number),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+        )
+      }
+      if (item.duration > 0) {
+        val remaining = (item.duration - item.position).coerceAtLeast(0)
         Box(
             modifier =
-                Modifier.size(38.dp)
-                    .align(Alignment.Center)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)),
-            contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-              imageVector = Icons.Rounded.PlayArrow,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onPrimary,
-              modifier = Modifier.size(22.dp),
-          )
-        }
-        Box(
-            modifier =
-                Modifier.align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xD00B0B12))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = 10.dp)
+                    .clip(BadgeShape4)
+                    .background(BadgeDarkBg)
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
         ) {
           Text(
-              text = stringResource(R.string.detail_ep_short, item.number),
-              style = MaterialTheme.typography.labelSmall,
-              color = Color.White,
+              text = "${formatDuration(remaining)} left",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = Color.White.copy(alpha = 0.9f),
           )
         }
-        if (item.duration > 0) {
-          val remaining = (item.duration - item.position).coerceAtLeast(0)
-          Box(
-              modifier =
-                  Modifier.align(Alignment.BottomEnd)
-                      .padding(end = 8.dp, bottom = 10.dp)
-                      .clip(RoundedCornerShape(4.dp))
-                      .background(Color(0xCC0B0B12))
-                      .padding(horizontal = 4.dp, vertical = 1.dp),
-          ) {
-            Text(
-                text = "${formatDuration(remaining)} left",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = Color.White.copy(alpha = 0.9f),
-            )
-          }
-        }
-        // Bottom progress bar.
+      }
+      // Bottom progress bar.
+      Box(
+          modifier =
+              Modifier.fillMaxWidth()
+                  .height(4.dp)
+                  .align(Alignment.BottomCenter)
+                  .background(Color(0x38FFFFFF)),
+      ) {
         Box(
             modifier =
-                Modifier.fillMaxWidth()
-                    .height(4.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(Color.White.copy(alpha = 0.22f)),
-        ) {
-          Box(
-              modifier =
-                  Modifier.fillMaxWidth(item.progressFraction)
-                      .fillMaxHeight()
-                      .background(MaterialTheme.colorScheme.primary),
-          )
-        }
+                Modifier.fillMaxWidth(item.progressFraction)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.primary),
+        )
       }
     }
     Spacer(Modifier.height(6.dp))
@@ -624,19 +694,11 @@ fun SkeletonPulseBox(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
 ) {
-  val transition = rememberInfiniteTransition(label = "skeleton")
-  val alpha by
-      transition.animateFloat(
-          initialValue = 0.45f,
-          targetValue = 0.85f,
-          animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-          label = "skeleton_alpha",
-      )
+  val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
   Box(
       modifier =
           modifier
-              .clip(RoundedCornerShape(cornerRadius))
-              .alpha(alpha)
+              .clip(shape)
               .background(MaterialTheme.colorScheme.surfaceContainerHigh)
   )
 }
