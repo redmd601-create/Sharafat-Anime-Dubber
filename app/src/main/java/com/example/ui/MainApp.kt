@@ -65,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -84,6 +85,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -283,6 +285,29 @@ fun MainApp(
       appViewModel.reconnectedEvents.collect {
         homeVm.load(forceRefresh = true)
         exploreVm.refresh()
+      }
+    }
+
+    LaunchedEffect(Unit) {
+      appViewModel.resumedEvents.collect {
+        homeVm.load(forceRefresh = true, silent = true)
+        exploreVm.refresh(silent = true)
+      }
+    }
+
+    var seenHomeRoute by remember { mutableStateOf(false) }
+    var lastHomeRevisitSyncMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(currentRoute) {
+      if (currentRoute == Routes.HOME) {
+        if (seenHomeRoute) {
+          val now = System.currentTimeMillis()
+          if (now - lastHomeRevisitSyncMs >= 5_000L) {
+            lastHomeRevisitSyncMs = now
+            homeVm.load(forceRefresh = true, silent = true)
+          }
+        } else {
+          seenHomeRoute = true
+        }
       }
     }
 
@@ -569,6 +594,25 @@ fun MainApp(
                   val downloadsByEpisode by appViewModel.downloadsByEpisode.collectAsStateWithLifecycle()
                   LaunchedEffect(detailState.hostBlocked) {
                     if (detailState.hostBlocked) appViewModel.markHostBlocked(true)
+                  }
+                  DisposableEffect(entry.lifecycle, animeId) {
+                    var skipFirst = true
+                    var lastSyncMs = System.currentTimeMillis()
+                    val observer = LifecycleEventObserver { _, event ->
+                      if (event == Lifecycle.Event.ON_RESUME) {
+                        if (skipFirst) {
+                          skipFirst = false
+                        } else {
+                          val now = System.currentTimeMillis()
+                          if (now - lastSyncMs >= 3_000L) {
+                            lastSyncMs = now
+                            detailVm.load(forceRefresh = true, silent = true)
+                          }
+                        }
+                      }
+                    }
+                    entry.lifecycle.addObserver(observer)
+                    onDispose { entry.lifecycle.removeObserver(observer) }
                   }
                   AnimeDetailScreen(
                       uiState = detailState,

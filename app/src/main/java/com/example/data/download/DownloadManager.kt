@@ -202,6 +202,7 @@ class EpisodeDownloadManager(
     scope.launch {
       cancelledIds.add(episodeId)
       activeCalls.remove(episodeId)?.cancel()
+      notifications.cancelDownloadProgress(episodeId)
       if (activeEpisodeId == episodeId) {
         activeJob?.cancel()
       }
@@ -232,6 +233,7 @@ class EpisodeDownloadManager(
     scope.launch {
       cancelledIds.add(episodeId)
       activeCalls.remove(episodeId)?.cancel()
+      notifications.cancelDownloadProgress(episodeId)
       val existing = dao.getByEpisode(episodeId)
       if (existing != null) {
         runCatching { File(existing.filePath).delete() }
@@ -247,7 +249,10 @@ class EpisodeDownloadManager(
   fun deleteAllDownloads() {
     scope.launch {
       val all = dao.getAll()
-      all.forEach { cancelledIds.add(it.episodeId) }
+      all.forEach {
+        cancelledIds.add(it.episodeId)
+        notifications.cancelDownloadProgress(it.episodeId)
+      }
       activeCalls.values.forEach { it.cancel() }
       activeCalls.clear()
       activeJob?.cancel()
@@ -304,6 +309,7 @@ class EpisodeDownloadManager(
         if (partFile.exists()) partFile.delete()
 
         dao.updateState(item.episodeId, DownloadStatus.DOWNLOADING.name, 0, "")
+        notifications.notifyDownloadProgress(item.episodeId, item.animeTitle, item.number, 0, 0L, 0L)
 
         try {
           val resolved = network.resolveDownloadUrl(item.sourceUrl)
@@ -327,6 +333,12 @@ class EpisodeDownloadManager(
             var downloaded = 0L
             var lastProgress = -1
             var lastEmitTime = 0L
+            var lastEmitBytes = 0L
+            if (totalBytes > 0L) {
+              lastProgress = 0
+              lastEmitTime = System.currentTimeMillis()
+              notifications.notifyDownloadProgress(item.episodeId, item.animeTitle, item.number, 0, 0L, totalBytes)
+            }
 
             body.byteStream().use { input ->
               FileOutputStream(partFile).use { output ->
@@ -344,10 +356,23 @@ class EpisodeDownloadManager(
                       else 0
                   val now = System.currentTimeMillis()
                   val elapsed = now - lastEmitTime
-                  if ((pct != lastProgress && elapsed >= 600L) || (totalBytes <= 0L && elapsed >= 1000L)) {
+                  val shouldEmit =
+                      (pct != lastProgress && elapsed >= 600L) ||
+                          (totalBytes > 0L && downloaded - lastEmitBytes >= 256 * 1024 && elapsed >= 800L) ||
+                          (totalBytes <= 0L && elapsed >= 1000L)
+                  if (shouldEmit) {
                     lastProgress = pct
                     lastEmitTime = now
+                    lastEmitBytes = downloaded
                     dao.updateProgress(item.episodeId, pct, downloaded)
+                    notifications.notifyDownloadProgress(
+                        item.episodeId,
+                        item.animeTitle,
+                        item.number,
+                        pct,
+                        downloaded,
+                        totalBytes,
+                    )
                   }
                 }
                 output.flush()
@@ -393,6 +418,7 @@ class EpisodeDownloadManager(
           notifications.notifyDownloadError(item.episodeId, item.animeTitle, item.number, msg)
         } finally {
           activeCalls.remove(item.episodeId)
+          notifications.cancelDownloadProgress(item.episodeId)
         }
       }
 

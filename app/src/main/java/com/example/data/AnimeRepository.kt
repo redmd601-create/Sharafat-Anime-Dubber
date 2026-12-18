@@ -7,6 +7,7 @@ import com.example.AppConfig
 import com.example.data.local.ApiCacheDao
 import com.example.data.local.ApiCacheEntity
 import com.example.data.local.AppPreferences
+import com.example.data.network.ApiException
 import com.example.data.network.HostBlockedException
 import com.example.data.network.NetworkClient
 import com.example.model.AnimeDetailData
@@ -25,6 +26,7 @@ import com.example.model.SavedData
 import com.example.model.SiteConfig
 import com.example.model.UserProfile
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -59,6 +61,9 @@ class AnimeRepository(
   fun peekMemAnime(id: Int): AnimeDetailData? = peekMemAny("anime:$id")
   fun peekMemEpisode(id: Int): EpisodeWatchData? = peekMemAny("episode:$id")
 
+  private fun isNotFoundError(e: Exception): Boolean =
+      e is ApiException && (e.httpStatus == 404 || e.httpStatus == 410)
+
   val siteConfigFlow: Flow<SiteConfig> = preferences.siteConfigFlow
   val userFlow: Flow<UserProfile?> = preferences.userFlow
   val wifiOnlyFlow: Flow<Boolean> = preferences.wifiOnlyFlow
@@ -78,13 +83,13 @@ class AnimeRepository(
   suspend fun getCachedHome(): HomeData? =
       withContext(Dispatchers.IO) {
         val entity = cacheDao.get("home") ?: return@withContext null
-        runCatching { JsonParsers.parseHome(entity.json) }.getOrNull()?.also { putMem("home", it) }
+        runCatching { JsonParsers.parseHome(entity.json) }.getOrNull()
       }
 
   suspend fun getCachedGenres(): List<String>? =
       withContext(Dispatchers.IO) {
         val entity = cacheDao.get("genres") ?: return@withContext null
-        runCatching { JsonParsers.parseGenres(entity.json) }.getOrNull()?.also { putMem("genres", it) }
+        runCatching { JsonParsers.parseGenres(entity.json) }.getOrNull()
       }
 
   suspend fun getHome(forceRefresh: Boolean = false): CachedResult<HomeData> =
@@ -100,6 +105,8 @@ class AnimeRepository(
           putMem("home", parsed)
           cacheDao.put(ApiCacheEntity("home", raw, System.currentTimeMillis()))
           CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: CancellationException) {
+          throw e
         } catch (e: HostBlockedException) {
           throw e
         } catch (e: Exception) {
@@ -121,6 +128,8 @@ class AnimeRepository(
           putMem("categories", parsed)
           cacheDao.put(ApiCacheEntity("categories", raw, System.currentTimeMillis()))
           CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: CancellationException) {
+          throw e
         } catch (e: HostBlockedException) {
           throw e
         } catch (e: Exception) {
@@ -143,6 +152,8 @@ class AnimeRepository(
           putMem("genres", parsed)
           cacheDao.put(ApiCacheEntity("genres", raw, System.currentTimeMillis()))
           CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: CancellationException) {
+          throw e
         } catch (e: HostBlockedException) {
           throw e
         } catch (e: Exception) {
@@ -183,7 +194,7 @@ class AnimeRepository(
   suspend fun getCachedAnime(id: Int): AnimeDetailData? =
       withContext(Dispatchers.IO) {
         val entity = cacheDao.get("anime:$id") ?: return@withContext null
-        runCatching { JsonParsers.parseAnimeDetail(entity.json) }.getOrNull()?.also { putMem("anime:$id", it) }
+        runCatching { JsonParsers.parseAnimeDetail(entity.json) }.getOrNull()
       }
 
   suspend fun getAnime(id: Int, forceRefresh: Boolean = false): CachedResult<AnimeDetailData> =
@@ -200,9 +211,16 @@ class AnimeRepository(
           putMem(key, parsed)
           cacheDao.put(ApiCacheEntity(key, raw, System.currentTimeMillis()))
           CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: CancellationException) {
+          throw e
         } catch (e: HostBlockedException) {
           throw e
         } catch (e: Exception) {
+          if (isNotFoundError(e)) {
+            memCache.remove(key)
+            cacheDao.delete(key)
+            throw e
+          }
           val cached = getCachedAnime(id)
           if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
         }
@@ -211,14 +229,14 @@ class AnimeRepository(
   suspend fun getCachedEpisode(id: Int): EpisodeWatchData? =
       withContext(Dispatchers.IO) {
         val entity = cacheDao.get("episode:$id") ?: return@withContext null
-        runCatching { JsonParsers.parseEpisodeWatch(entity.json) }.getOrNull()?.also { putMem("episode:$id", it) }
+        runCatching { JsonParsers.parseEpisodeWatch(entity.json) }.getOrNull()
       }
 
   suspend fun getEpisode(id: Int, forceRefresh: Boolean = false): CachedResult<EpisodeWatchData> =
       withContext(Dispatchers.IO) {
         val key = "episode:$id"
         if (!forceRefresh) {
-          getMem<EpisodeWatchData>(key, AppConfig.CACHE_TTL_HOME_MS)?.let {
+          getMem<EpisodeWatchData>(key, AppConfig.CACHE_TTL_ANIME_MS)?.let {
             return@withContext CachedResult(it, fromOfflineCache = false)
           }
         }
@@ -228,9 +246,16 @@ class AnimeRepository(
           putMem(key, parsed)
           cacheDao.put(ApiCacheEntity(key, raw, System.currentTimeMillis()))
           CachedResult(parsed, fromOfflineCache = false)
+        } catch (e: CancellationException) {
+          throw e
         } catch (e: HostBlockedException) {
           throw e
         } catch (e: Exception) {
+          if (isNotFoundError(e)) {
+            memCache.remove(key)
+            cacheDao.delete(key)
+            throw e
+          }
           val cached = getCachedEpisode(id)
           if (cached != null) CachedResult(cached, fromOfflineCache = true) else throw e
         }

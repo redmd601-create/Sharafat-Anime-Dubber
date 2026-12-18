@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -96,6 +97,7 @@ import com.example.AppConfig
 import com.example.R
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.AppViewModel
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -127,17 +129,20 @@ data class InterstitialAdRequest(
     val onComplete: (() -> Unit)? = null,
 )
 
-/** Opens a validated HTTP/HTTPS URL in Chrome first, falling back to the user's default browser. */
+/** Opens a validated HTTP/HTTPS URL in Chrome first, or directly via Android for Play Store links. */
 fun openInExternalBrowser(context: Context, rawUrl: String?): Boolean {
   val safeUrl = AdUrlPolicy.sanitizeExternalHttpUrl(rawUrl) ?: return false
   val uri = Uri.parse(safeUrl)
-  val chromeIntent =
-      Intent(Intent.ACTION_VIEW, uri).apply {
-        addCategory(Intent.CATEGORY_BROWSABLE)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        setPackage(CHROME_PACKAGE)
-      }
-  if (runCatching { context.startActivity(chromeIntent) }.isSuccess) return true
+  val isPlayStore = safeUrl.startsWith("https://play.google.com/store/", ignoreCase = true)
+  if (!isPlayStore) {
+    val chromeIntent =
+        Intent(Intent.ACTION_VIEW, uri).apply {
+          addCategory(Intent.CATEGORY_BROWSABLE)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          setPackage(CHROME_PACKAGE)
+        }
+    if (runCatching { context.startActivity(chromeIntent) }.isSuccess) return true
+  }
   val defaultIntent =
       Intent(Intent.ACTION_VIEW, uri).apply {
         addCategory(Intent.CATEGORY_BROWSABLE)
@@ -154,8 +159,9 @@ private fun configureSandboxedAdSettings(settings: WebSettings) {
   settings.allowContentAccess = false
   @Suppress("DEPRECATION")
   settings.setGeolocationEnabled(false)
-  settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-  settings.mediaPlaybackRequiresUserGesture = true
+  settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+  settings.mediaPlaybackRequiresUserGesture = false
+  settings.cacheMode = WebSettings.LOAD_DEFAULT
   settings.setSupportMultipleWindows(true)
   settings.javaScriptCanOpenWindowsAutomatically = false
   settings.loadWithOverviewMode = true
@@ -166,6 +172,14 @@ private fun configureSandboxedAdSettings(settings: WebSettings) {
   settings.userAgentString = AppConfig.USER_AGENT
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
     settings.safeBrowsingEnabled = true
+  }
+}
+
+private fun enableAdCookies(webView: WebView) {
+  runCatching {
+    val cm = CookieManager.getInstance()
+    cm.setAcceptCookie(true)
+    cm.setAcceptThirdPartyCookies(webView, true)
   }
 }
 
@@ -284,6 +298,7 @@ fun SmartlinkAdOverlay(
   var loadProgress by remember(ad.id) { mutableIntStateOf(0) }
   var isLoading by remember(ad.id) { mutableStateOf(true) }
   var loadFailed by remember(ad.id) { mutableStateOf(false) }
+  var rendererFailed by remember(ad.id) { mutableStateOf(false) }
   var unlockedByClick by remember(ad.id) { mutableStateOf(false) }
 
   val webViewRef = remember(ad.id) { AtomicReference<WebView?>(null) }
@@ -292,7 +307,8 @@ fun SmartlinkAdOverlay(
   val handlerToken = remember(ad.id) { Any() }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-  val canSkip = remainingSec <= 0 || loadFailed || unlockedByClick
+  // Keep the countdown running even if the ad fails to load; Skip unlocks at 0s or after a tap-out.
+  val canSkip = remainingSec <= 0 || unlockedByClick
 
   fun finishOnce() {
     if (dismissed.compareAndSet(false, true)) latestOnDismiss()
@@ -364,7 +380,9 @@ fun SmartlinkAdOverlay(
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = if (isLoading && !loadFailed) stringResource(R.string.ad_loading) else stringResource(R.string.ad_sponsored),
+            text =
+                if (isLoading && !loadFailed && !rendererFailed) stringResource(R.string.ad_loading)
+                else stringResource(R.string.ad_sponsored),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -409,7 +427,7 @@ fun SmartlinkAdOverlay(
       }
     }
 
-    if (isLoading && !loadFailed) {
+    if (isLoading && !loadFailed && !rendererFailed) {
       LinearProgressIndicator(
           progress = { loadProgress.coerceIn(5, 100) / 100f },
           modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -427,6 +445,8 @@ fun SmartlinkAdOverlay(
         val tapHandledByNav = remember { AtomicBoolean(false) }
         val currentUrl = remember { AtomicReference(ad.url) }
         val isDestroyed = remember { AtomicBoolean(false) }
+        val mainFrameErrorSinceStart = remember { AtomicBoolean(false) }
+        val upgradedHttpUrls = remember { ConcurrentHashMap.newKeySet<String>() }
         val pendingFallbackRef = remember { AtomicReference<Runnable?>(null) }
 
         fun wasRecentlyTapped(): Boolean {
@@ -453,27 +473,7 @@ fun SmartlinkAdOverlay(
           return opened
         }
 
-        if (loadFailed) {
-          Column(
-              modifier = Modifier.fillMaxSize().padding(28.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.Center,
-          ) {
-            Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.ad_load_error), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = { triggerExternalOpen(currentUrl.get() ?: ad.url) },
-                shape = SkipButtonShape,
-                modifier = Modifier.height(48.dp).testTag("ad_open_browser_button"),
-            ) {
-              Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text(stringResource(R.string.ad_open_browser))
-            }
-          }
-        } else if (!splashVisible) {
+        if (!splashVisible && !rendererFailed) {
           AndroidView(
               factory = { ctx ->
                 val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
@@ -485,6 +485,7 @@ fun SmartlinkAdOverlay(
                   layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                   setBackgroundColor(bgArgb)
                   configureSandboxedAdSettings(settings)
+                  enableAdCookies(this)
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                   }
@@ -530,12 +531,35 @@ fun SmartlinkAdOverlay(
                             triggerExternalOpen(url)
                             return true
                           }
+                          if (!request.isForMainFrame) {
+                            return !AdUrlPolicy.isAllowedSubframeUrl(url)
+                          }
                           if (AdUrlPolicy.isAllowedInAppUrl(url)) {
-                            if (request.isForMainFrame) currentUrl.set(url)
+                            currentUrl.set(url)
                             return false
                           }
-                          if (request.isForMainFrame && AdUrlPolicy.sanitizeExternalHttpUrl(url) != null) {
+                          val upgraded = AdUrlPolicy.upgradeHttpToHttps(url)
+                          if (upgraded != null) {
+                            if (upgradedHttpUrls.add(upgraded)) {
+                              currentUrl.set(upgraded)
+                              view.loadUrl(upgraded)
+                              return true
+                            }
                             currentUrl.set(url)
+                            mainFrameErrorSinceStart.set(true)
+                            loadFailed = true
+                            isLoading = false
+                            return true
+                          }
+                          val normalized = AdUrlPolicy.sanitizeExternalHttpUrl(url)
+                          if (normalized != null && AdUrlPolicy.isAllowedInAppUrl(normalized)) {
+                            currentUrl.set(normalized)
+                            view.loadUrl(normalized)
+                            return true
+                          }
+                          if (normalized != null) {
+                            currentUrl.set(normalized)
+                            mainFrameErrorSinceStart.set(true)
                             loadFailed = true
                             isLoading = false
                           }
@@ -543,18 +567,29 @@ fun SmartlinkAdOverlay(
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                          mainFrameErrorSinceStart.set(false)
                           if (!url.isNullOrBlank()) currentUrl.set(url)
                           isLoading = true
+                        }
+
+                        override fun onPageCommitVisible(view: WebView, url: String?) {
+                          if (!mainFrameErrorSinceStart.get()) {
+                            loadFailed = false
+                          }
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
                           if (!url.isNullOrBlank()) currentUrl.set(url)
                           isLoading = false
                           loadProgress = 100
+                          if (!mainFrameErrorSinceStart.get()) {
+                            loadFailed = false
+                          }
                         }
 
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                           if (request.isForMainFrame && !adClicked.get()) {
+                            mainFrameErrorSinceStart.set(true)
                             loadFailed = true
                             isLoading = false
                           }
@@ -562,8 +597,12 @@ fun SmartlinkAdOverlay(
 
                         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                           handler.cancel()
-                          loadFailed = true
-                          isLoading = false
+                          val errUrl = error.url
+                          if (errUrl.isNullOrBlank() || errUrl == view.url || errUrl == currentUrl.get()) {
+                            mainFrameErrorSinceStart.set(true)
+                            loadFailed = true
+                            isLoading = false
+                          }
                         }
 
                         @RequiresApi(Build.VERSION_CODES.O)
@@ -572,6 +611,7 @@ fun SmartlinkAdOverlay(
                           mainHandler.removeCallbacksAndMessages(handlerToken)
                           if (webViewRef.get() === view) webViewRef.set(null)
                           destroyWebViewCleanly(view, isDestroyed)
+                          rendererFailed = true
                           loadFailed = true
                           isLoading = false
                           return true
@@ -604,6 +644,28 @@ fun SmartlinkAdOverlay(
               },
               modifier = Modifier.fillMaxSize(),
           )
+        }
+
+        if (loadFailed || rendererFailed) {
+          Column(
+              modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(28.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+          ) {
+            Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.ad_load_error), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = { triggerExternalOpen(currentUrl.get() ?: ad.url) },
+                shape = SkipButtonShape,
+                modifier = Modifier.height(48.dp).testTag("ad_open_browser_button"),
+            ) {
+              Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text(stringResource(R.string.ad_open_browser))
+            }
+          }
         }
       }
     }
@@ -743,6 +805,7 @@ fun SocialBarAdHost(
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             configureSandboxedAdSettings(settings)
+            enableAdCookies(this)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
               setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
             }
@@ -771,7 +834,7 @@ fun SocialBarAdHost(
                       openClickUrl(url)
                       return true
                     }
-                    return if (!request.isForMainFrame) !AdUrlPolicy.isAllowedInAppUrl(url) else true
+                    return if (!request.isForMainFrame) !AdUrlPolicy.isAllowedSubframeUrl(url) else true
                   }
 
                   override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {

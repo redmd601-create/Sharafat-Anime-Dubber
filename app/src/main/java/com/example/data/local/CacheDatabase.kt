@@ -89,6 +89,9 @@ interface ApiCacheDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun put(entity: ApiCacheEntity)
 
+  @Query("DELETE FROM api_cache WHERE cacheKey = :key")
+  suspend fun delete(key: String)
+
   @Query("DELETE FROM api_cache")
   suspend fun clearAll()
 }

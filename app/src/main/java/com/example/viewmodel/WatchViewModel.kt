@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AnimeRepository
 import com.example.data.download.EpisodeDownloadManager
+import com.example.data.network.ApiException
 import com.example.data.network.HostBlockedException
 import com.example.model.DownloadStatus
 import com.example.model.EpisodeDetail
@@ -84,13 +85,17 @@ class WatchViewModel(
           _state.value = before.copy(loading = !hasThisEpisode, error = null, hostBlocked = false)
 
           try {
-            val res = repo.getEpisode(episodeId, forceRefresh)
+            val res = repo.getEpisode(episodeId, forceRefresh = true)
             val resume = if (isLoggedIn && res.data.position > 0) res.data.position else localResume
+            val keepSeason =
+                if (hasThisEpisode) {
+                  _state.value.selectedSeasonId?.takeIf { id -> res.data.seasons.any { it.id == id } }
+                } else null
             _state.value =
                 WatchUiState(
                     loading = false,
                     data = res.data,
-                    selectedSeasonId = res.data.episode.seasonId,
+                    selectedSeasonId = keepSeason ?: res.data.episode.seasonId,
                     saved = res.data.saved,
                     resumePositionSec = resume,
                     fromOfflineCache = res.fromOfflineCache,
@@ -110,6 +115,41 @@ class WatchViewModel(
                   )
             } else {
               _state.value = _state.value.copy(loading = false, hostBlocked = true)
+            }
+          } catch (e: ApiException) {
+            if (e.httpStatus == 404 || e.httpStatus == 410) {
+              val fallback = buildOfflineWatchData(episodeId)
+              if (fallback != null) {
+                _state.value =
+                    WatchUiState(
+                        loading = false,
+                        data = fallback,
+                        selectedSeasonId = 0,
+                        resumePositionSec = localResume,
+                        fromOfflineCache = true,
+                    )
+              } else {
+                _state.value = WatchUiState(loading = false, data = null, error = e.message)
+              }
+            } else {
+              val cur = _state.value
+              if (cur.data?.episode?.id == episodeId) {
+                _state.value = cur.copy(loading = false, fromOfflineCache = true)
+                return@launch
+              }
+              val fallback = buildOfflineWatchData(episodeId)
+              if (fallback != null) {
+                _state.value =
+                    WatchUiState(
+                        loading = false,
+                        data = fallback,
+                        selectedSeasonId = 0,
+                        resumePositionSec = localResume,
+                        fromOfflineCache = true,
+                    )
+              } else {
+                _state.value = cur.copy(loading = false, error = e.message)
+              }
             }
           } catch (e: Exception) {
             val cur = _state.value

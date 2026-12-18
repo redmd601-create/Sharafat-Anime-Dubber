@@ -44,7 +44,7 @@ class HomeViewModel(private val repo: AnimeRepository) : ViewModel() {
     load(forceRefresh = false)
   }
 
-  fun load(forceRefresh: Boolean = false) {
+  fun load(forceRefresh: Boolean = false, silent: Boolean = false) {
     loadJob?.cancel()
     loadJob =
         viewModelScope.launch {
@@ -67,14 +67,14 @@ class HomeViewModel(private val repo: AnimeRepository) : ViewModel() {
           val afterCache = _state.value
           _state.value =
               afterCache.copy(
-                  loading = afterCache.data == null && !forceRefresh,
-                  refreshing = forceRefresh,
+                  loading = afterCache.data == null && (!forceRefresh || silent),
+                  refreshing = forceRefresh && !silent,
                   error = null,
                   hostBlocked = false,
               )
           try {
-            val homeDeferred = async { repo.getHome(forceRefresh) }
-            val genresDeferred = async { runCatching { repo.getGenres(forceRefresh).data }.getOrDefault(afterCache.genres) }
+            val homeDeferred = async { repo.getHome(forceRefresh = true) }
+            val genresDeferred = async { runCatching { repo.getGenres(forceRefresh = true).data }.getOrDefault(afterCache.genres) }
             val homeRes = homeDeferred.await()
             val genres = genresDeferred.await()
             _state.value =
@@ -94,6 +94,7 @@ class HomeViewModel(private val repo: AnimeRepository) : ViewModel() {
                 afterCache.copy(
                     loading = false,
                     refreshing = false,
+                    fromOfflineCache = afterCache.data != null || afterCache.fromOfflineCache,
                     error = if (afterCache.data == null) (e.message ?: "Could not load home") else null,
                 )
           }

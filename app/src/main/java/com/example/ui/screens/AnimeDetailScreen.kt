@@ -42,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,7 +94,7 @@ private val EpisodeRowShape = RoundedCornerShape(12.dp)
 private val EpisodeThumbShape = RoundedCornerShape(9.dp)
 private val EpisodeBadgeShape = RoundedCornerShape(5.dp)
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AnimeDetailScreen(
     uiState: DetailUiState,
@@ -153,11 +155,16 @@ fun AnimeDetailScreen(
             )
 
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().testTag("anime_detail_list"),
-            contentPadding = PaddingValues(bottom = navBottom + 72.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        PullToRefreshBox(
+            isRefreshing = uiState.refreshing,
+            onRefresh = onRetry,
+            modifier = Modifier.fillMaxSize(),
         ) {
+          LazyColumn(
+              modifier = Modifier.fillMaxSize().testTag("anime_detail_list"),
+              contentPadding = PaddingValues(bottom = navBottom + 72.dp),
+              verticalArrangement = Arrangement.spacedBy(16.dp),
+          ) {
           // Banner + overlapping poster + title.
           item(key = "detail_header", contentType = "header") {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -545,6 +552,7 @@ fun AnimeDetailScreen(
                 }
               }
             }
+          }
           }
         }
       }

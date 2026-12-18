@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -157,7 +158,8 @@ class NetworkClient(
   }
 
   suspend fun get(route: String, params: Map<String, String?> = emptyMap()): String {
-    val url = buildApiUrl(route, params, appendAbs = true)
+    val freshParams = params + ("_t" to System.currentTimeMillis().toString())
+    val url = buildApiUrl(route, freshParams, appendAbs = true)
     return executeWithRetries(url = url, method = "GET", jsonBody = null).first
   }
 
@@ -358,7 +360,11 @@ class NetworkClient(
       builder.header("Content-Type", "application/json")
       builder.post((jsonBody ?: "{}").toRequestBody(jsonMediaType))
     } else {
-      builder.get()
+      builder
+          .cacheControl(CacheControl.FORCE_NETWORK)
+          .header("Cache-Control", "no-cache, no-store, must-revalidate")
+          .header("Pragma", "no-cache")
+          .get()
     }
     httpClient.newCall(builder.build()).execute().use { resp ->
       return RawResponse(code = resp.code, body = resp.body?.string().orEmpty())

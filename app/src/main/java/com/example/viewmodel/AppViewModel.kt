@@ -100,11 +100,15 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private val _reconnectedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
   val reconnectedEvents: SharedFlow<Unit> = _reconnectedEvents.asSharedFlow()
 
+  private val _resumedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+  val resumedEvents: SharedFlow<Unit> = _resumedEvents.asSharedFlow()
+
   val requestNotifPermission: SharedFlow<Unit> = dl.requestNotifPermission
 
   val initialOffline: Boolean = !container.connectivity.currentState().isOnline
   private var wasOnline = !initialOffline
   private var lastLatestCheckMs = 0L
+  private var lastResumeRefreshMs = System.currentTimeMillis()
   private var launchAdShown = false
   private var adSeq = 0L
 
@@ -179,7 +183,15 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     container.connectivity.refresh()
     if (!setupRequired && networkState.value.isOnline) {
       val now = System.currentTimeMillis()
-      if (now - lastLatestCheckMs > 120_000L) {
+      if (now - lastResumeRefreshMs >= 5_000L) {
+        lastResumeRefreshMs = now
+        repo.clearMemoryCache()
+        refreshAppConfig()
+        refreshContinueWatching()
+        if (user.value != null) refreshSaved()
+        _resumedEvents.tryEmit(Unit)
+      }
+      if (now - lastLatestCheckMs > 30_000L) {
         viewModelScope.launch { checkNewEpisodes(notify = true) }
       }
     }

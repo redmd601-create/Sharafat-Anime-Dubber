@@ -68,4 +68,52 @@ class AdUrlPolicyTest {
     assertNull(AdUrlPolicy.buildSocialBarHtml("http://bauval.org/script.js"))
     assertNull(AdUrlPolicy.buildSocialBarHtml("javascript:alert(1)"))
   }
+
+  @Test
+  fun sanitizeExternalHttpUrl_normalizesMarketAndValidatedIntentFallbacks() {
+    assertEquals(
+        "https://play.google.com/store/apps/details?id=com.example.game&referrer=abc",
+        AdUrlPolicy.sanitizeExternalHttpUrl("market://details?id=com.example.game&referrer=abc"),
+    )
+    assertEquals(
+        "https://play.google.com/store/search?q=anime",
+        AdUrlPolicy.sanitizeExternalHttpUrl("market://search?q=anime"),
+    )
+    assertNull(AdUrlPolicy.sanitizeExternalHttpUrl("market://details?"))
+    assertNull(AdUrlPolicy.sanitizeExternalHttpUrl("market://details?id=bad id"))
+
+    assertEquals(
+        "https://play.google.com/store/apps/details?id=com.example.app",
+        AdUrlPolicy.sanitizeExternalHttpUrl(
+            "intent://details?id=com.example.app#Intent;scheme=market;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.example.app;end"
+        ),
+    )
+    assertNull(
+        AdUrlPolicy.sanitizeExternalHttpUrl(
+            "intent://evil#Intent;S.browser_fallback_url=javascript%3Aalert(1);end"
+        )
+    )
+    assertNull(
+        AdUrlPolicy.sanitizeExternalHttpUrl(
+            "intent://evil#Intent;S.browser_fallback_url=http%3A%2F%2F127.0.0.1%2Fadmin;end"
+        )
+    )
+  }
+
+  @Test
+  fun upgradeHttpToHttps_andSubframePolicy_behaveSafely() {
+    assertEquals("https://example.com/ad?x=1", AdUrlPolicy.upgradeHttpToHttps("http://example.com/ad?x=1"))
+    assertNull(AdUrlPolicy.upgradeHttpToHttps("https://example.com/ad"))
+    assertNull(AdUrlPolicy.upgradeHttpToHttps("http://192.168.1.1/"))
+
+    assertFalse(AdUrlPolicy.isAllowedInAppUrl("market://details?id=com.example.game"))
+    assertTrue(AdUrlPolicy.isAllowedSubframeUrl("about:blank"))
+    assertTrue(AdUrlPolicy.isAllowedSubframeUrl("about:srcdoc"))
+    assertTrue(AdUrlPolicy.isAllowedSubframeUrl("blob:https://example.com/1234"))
+    assertTrue(AdUrlPolicy.isAllowedSubframeUrl("data:text/html,<div>ad</div>"))
+    assertTrue(AdUrlPolicy.isAllowedSubframeUrl("https://cdn.example.com/frame"))
+    assertFalse(AdUrlPolicy.isAllowedSubframeUrl("javascript:alert(1)"))
+    assertFalse(AdUrlPolicy.isAllowedSubframeUrl("file:///etc/passwd"))
+    assertFalse(AdUrlPolicy.isAllowedSubframeUrl("http://example.com/insecure"))
+  }
 }

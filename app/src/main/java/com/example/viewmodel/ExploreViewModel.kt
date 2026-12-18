@@ -39,8 +39,8 @@ class ExploreViewModel(private val repo: AnimeRepository) : ViewModel() {
   private var metaLoaded = false
 
   init {
-    loadMeta()
-    loadPage(page = 1, reset = true)
+    loadMeta(force = true)
+    loadPage(page = 1, reset = true, force = true)
   }
 
   private fun loadMeta(force: Boolean = false) {
@@ -68,9 +68,9 @@ class ExploreViewModel(private val repo: AnimeRepository) : ViewModel() {
     loadPage(page = 1, reset = true, force = force)
   }
 
-  fun refresh() {
+  fun refresh(silent: Boolean = false) {
     loadMeta(force = true)
-    loadPage(page = 1, reset = true, force = true)
+    loadPage(page = 1, reset = true, force = true, silent = silent)
   }
 
   fun loadNextPage() {
@@ -79,16 +79,16 @@ class ExploreViewModel(private val repo: AnimeRepository) : ViewModel() {
     loadPage(page = cur.page + 1, reset = false)
   }
 
-  private fun loadPage(page: Int, reset: Boolean, force: Boolean = false) {
+  private fun loadPage(page: Int, reset: Boolean, force: Boolean = false, silent: Boolean = false) {
     loadJob?.cancel()
     loadJob =
         viewModelScope.launch {
           val cur = _state.value
           _state.value =
               cur.copy(
-                  loading = reset,
+                  loading = reset && !(silent && cur.items.isNotEmpty()),
                   loadingMore = !reset,
-                  error = if (reset) null else cur.error,
+                  error = if (reset && !silent) null else cur.error,
                   hostBlocked = false,
               )
           try {
@@ -118,7 +118,7 @@ class ExploreViewModel(private val repo: AnimeRepository) : ViewModel() {
                 _state.value.copy(
                     loading = false,
                     loadingMore = false,
-                    error = if (reset) (e.message ?: "Could not load catalog") else null,
+                    error = if (reset && cur.items.isEmpty()) (e.message ?: "Could not load catalog") else null,
                 )
           }
         }

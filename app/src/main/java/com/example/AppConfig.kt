@@ -16,9 +16,9 @@ object AppConfig {
   const val READ_TIMEOUT_SEC: Long = 30L
   const val WRITE_TIMEOUT_SEC: Long = 30L
 
-  const val CACHE_TTL_HOME_MS: Long = 180_000L
-  const val CACHE_TTL_ANIME_MS: Long = 300_000L
-  const val CACHE_TTL_BROWSE_MS: Long = 180_000L
+  const val CACHE_TTL_HOME_MS: Long = 15_000L
+  const val CACHE_TTL_ANIME_MS: Long = 10_000L
+  const val CACHE_TTL_BROWSE_MS: Long = 15_000L
   const val UPDATE_DISMISS_MS: Long = 24L * 60L * 60L * 1000L
 
   const val MAX_RECENT_SEARCHES: Int = 8

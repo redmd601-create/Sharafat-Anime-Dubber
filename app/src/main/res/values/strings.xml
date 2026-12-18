@@ -171,6 +171,10 @@
     <!-- Notifications -->
     <string name="notif_channel_downloads">Downloads</string>
     <string name="notif_channel_episodes">New Episodes</string>
+    <string name="notif_download_progress_title">Downloading %1$s • Ep %2$d</string>
+    <string name="notif_download_progress_text">%1$d%% • %2$s / %3$s • %4$s left</string>
+    <string name="notif_download_progress_indeterminate">%1$s downloaded…</string>
+    <string name="notif_download_starting">Starting download…</string>
     <string name="notif_download_complete">Download complete</string>
     <string name="notif_download_failed">Download failed</string>
     <string name="notif_new_episodes_title">New episodes available</string>
