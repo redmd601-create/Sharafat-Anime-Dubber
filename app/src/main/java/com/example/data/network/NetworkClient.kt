@@ -39,8 +39,7 @@ class NetworkClient(
     private val onUnauthorized: () -> Unit,
 ) {
   private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-  private val userAgent =
-      "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+  private val imageSolveLock = Any()
 
   val httpClient: OkHttpClient =
       OkHttpClient.Builder()
@@ -55,6 +54,91 @@ class NetworkClient(
       httpClient
           .newBuilder()
           .readTimeout(60L, TimeUnit.SECONDS)
+          .build()
+
+  /**
+   * Dedicated OkHttp client for Coil images and offline artwork caching. Uses the exact same
+   * Chrome User-Agent as API requests (InfinityFree binds `__test` cookies to IP + User-Agent),
+   * sends a same-site Referer only for the app's own host, solves `slowAES.decrypt` HTML responses
+   * on the fly with synchronized single-retry, handles CDN 403 Referer fallback, and rejects final
+   * HTML responses so Coil never caches an error page as a valid image.
+   */
+  val imageClient: OkHttpClient =
+      OkHttpClient.Builder()
+          .connectTimeout(AppConfig.CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+          .readTimeout(AppConfig.READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+          .followRedirects(true)
+          .followSslRedirects(true)
+          .addInterceptor { chain ->
+            val req = chain.request()
+            val originalUrl = req.url.toString()
+            val origin = BrowserCheckSolver.originOf(originalUrl)
+            val host = BrowserCheckSolver.hostOf(originalUrl)
+            val baseHost = BrowserCheckSolver.hostOf(AppConfig.normalizedBaseUrl())
+            val isSameSite =
+                host.equals(baseHost, ignoreCase = true) ||
+                    (baseHost.isNotEmpty() && host.endsWith(".$baseHost", ignoreCase = true))
+
+            fun buildImageReq(url: String, cookie: String?, referer: String?): Request {
+              val b =
+                  req.newBuilder()
+                      .url(url)
+                      .header("User-Agent", AppConfig.USER_AGENT)
+                      .header("Accept", "image/webp,image/png,image/jpeg,image/gif,image/*,*/*;q=0.8")
+                      .header("Accept-Language", "en-US,en;q=0.9")
+              if (!referer.isNullOrBlank()) b.header("Referer", referer) else b.removeHeader("Referer")
+              if (!cookie.isNullOrBlank()) b.header("Cookie", cookie) else b.removeHeader("Cookie")
+              return b.build()
+            }
+
+            val initialReferer = if (isSameSite) "${AppConfig.normalizedBaseUrl()}/" else null
+            val initialCookie = preferences.getCookieBlocking(origin)
+            var activeUrl = originalUrl
+            var activeCookie = initialCookie
+            var resp = chain.proceed(buildImageReq(activeUrl, activeCookie, initialReferer))
+
+            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            val looksNonImage =
+                ct.contains("html") ||
+                    ct.contains("text/") ||
+                    (!ct.startsWith("image/") && !ct.contains("octet-stream") && resp.isSuccessful)
+            if (looksNonImage) {
+              val snippet = runCatching { resp.peekBody(16_384).string() }.getOrDefault("")
+              if (BrowserCheckSolver.isCheckPage(snippet)) {
+                val solvedCookie =
+                    synchronized(imageSolveLock) {
+                      val latest = preferences.getCookieBlocking(origin)
+                      if (!latest.isNullOrBlank() && latest != initialCookie) {
+                        latest
+                      } else {
+                        BrowserCheckSolver.solve(snippet)?.also { preferences.setCookieAsync(origin, it) }
+                      }
+                    }
+                resp.close()
+                if (solvedCookie.isNullOrBlank()) {
+                  throw IOException("Image blocked by host browser check")
+                }
+                activeCookie = solvedCookie
+                activeUrl = BrowserCheckSolver.withQueryParam(originalUrl, "i", "1")
+                resp = chain.proceed(buildImageReq(activeUrl, activeCookie, initialReferer))
+              }
+            }
+
+            if ((resp.code == 403 || resp.code == 401) && !isSameSite) {
+              resp.close()
+              resp = chain.proceed(buildImageReq(activeUrl, activeCookie, "$origin/"))
+            } else if (resp.code == 403 && isSameSite && initialReferer != null) {
+              resp.close()
+              resp = chain.proceed(buildImageReq(activeUrl, activeCookie, null))
+            }
+
+            val finalCt = resp.header("Content-Type").orEmpty().lowercase()
+            if (resp.isSuccessful && finalCt.contains("html")) {
+              resp.close()
+              throw IOException("Server returned HTML instead of image")
+            }
+            resp
+          }
           .build()
 
   fun buildApiUrl(route: String, params: Map<String, String?> = emptyMap(), appendAbs: Boolean = true): String {
@@ -90,6 +174,8 @@ class NetworkClient(
       val url = buildApiUrl("ping", emptyMap(), appendAbs = true)
       val (body, checkDetected, checkSolved) = executeWithRetries(url = url, method = "GET", jsonBody = null)
       val ping = JsonParsers.parsePing(body)
+      val latency = System.currentTimeMillis() - start
+      val (imgUrl, imgStatus) = probeSampleImage()
       PingDiagnostics(
           baseUrl = baseUrl,
           success = ping.ok,
@@ -97,7 +183,9 @@ class NetworkClient(
           browserCheckDetected = checkDetected,
           browserCheckSolved = checkSolved,
           cachedCookiePresent = !preferences.getCookie(origin).isNullOrBlank(),
-          latencyMs = System.currentTimeMillis() - start,
+          latencyMs = latency,
+          sampleImageUrl = imgUrl,
+          sampleImageStatus = imgStatus,
       )
     } catch (e: HostBlockedException) {
       PingDiagnostics(
@@ -131,7 +219,11 @@ class NetworkClient(
         val host = BrowserCheckSolver.hostOf(rawUrl)
         val origin = BrowserCheckSolver.originOf(rawUrl)
         val existingCookie = preferences.getCookie(origin)
-        if (!AppConfig.DOWNLOAD_CHECK_HOST_REGEX.containsMatchIn(host)) {
+        val baseHost = BrowserCheckSolver.hostOf(AppConfig.normalizedBaseUrl())
+        val needsProbe =
+            host.equals(baseHost, ignoreCase = true) ||
+                AppConfig.DOWNLOAD_CHECK_HOST_REGEX.containsMatchIn(host)
+        if (!needsProbe) {
           return@withContext ResolvedDownloadUrl(url = rawUrl, cookie = existingCookie)
         }
         try {
@@ -140,7 +232,7 @@ class NetworkClient(
                   .url(rawUrl)
                   .get()
                   .header("Range", "bytes=0-1023")
-                  .header("User-Agent", userAgent)
+                  .header("User-Agent", AppConfig.USER_AGENT)
           if (!existingCookie.isNullOrBlank()) {
             probeBuilder.header("Cookie", existingCookie)
           }
@@ -255,7 +347,7 @@ class NetworkClient(
             .url(url)
             .header("Accept", "application/json")
             .header("X-App", "1")
-            .header("User-Agent", userAgent)
+            .header("User-Agent", AppConfig.USER_AGENT)
     if (!token.isNullOrBlank()) {
       builder.header("X-Auth-Token", token)
     }
@@ -286,4 +378,32 @@ class NetworkClient(
     }
     return out.toByteArray()
   }
+
+  private suspend fun probeSampleImage(): Pair<String?, String?> =
+      withContext(Dispatchers.IO) {
+        var resolvedUrl: String? = null
+        try {
+          val homeRaw = get("home")
+          val home = JsonParsers.parseHome(homeRaw)
+          val rawUrl =
+              home.hero.firstOrNull { it.image.isNotBlank() }?.image
+                  ?: home.trending.firstOrNull { it.poster.isNotBlank() }?.poster
+                  ?: home.sections.flatMap { it.items }.firstOrNull { it.poster.isNotBlank() }?.poster
+                  ?: return@withContext (null to "No image URL returned in r=home")
+          val resolved = AppConfig.resolveMediaUrl(rawUrl)
+          resolvedUrl = resolved
+          val req = Request.Builder().url(resolved).get().build()
+          imageClient.newCall(req).execute().use { resp ->
+            val ct = resp.header("Content-Type").orEmpty().ifBlank { "unknown" }
+            val len = resp.body?.contentLength() ?: -1L
+            val sizeLabel = if (len > 0L) " • ${len / 1024} KB" else ""
+            val status =
+                if (resp.isSuccessful) "OK (${resp.code}) • $ct$sizeLabel"
+                else "Failed (${resp.code}) • $ct"
+            resolved to status
+          }
+        } catch (e: Exception) {
+          resolvedUrl to "Error: ${e.message ?: e::class.java.simpleName}"
+        }
+      }
 }

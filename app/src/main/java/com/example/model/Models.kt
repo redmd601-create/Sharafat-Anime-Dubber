@@ -40,6 +40,8 @@ data class PingDiagnostics(
     val browserCheckSolved: Boolean = false,
     val cachedCookiePresent: Boolean = false,
     val latencyMs: Long = 0L,
+    val sampleImageUrl: String? = null,
+    val sampleImageStatus: String? = null,
 )
 
 @Immutable

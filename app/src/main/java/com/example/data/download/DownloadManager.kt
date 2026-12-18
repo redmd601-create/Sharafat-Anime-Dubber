@@ -431,10 +431,10 @@ class EpisodeDownloadManager(
 
   private fun downloadSmallFile(url: String, dest: File): Boolean {
     return try {
-      val origin = com.example.data.network.BrowserCheckSolver.originOf(url)
-      val builder = Request.Builder().url(url).get()
-      preferences.cachedCookie(origin)?.let { builder.header("Cookie", it) }
-      network.httpClient.newCall(builder.build()).execute().use { resp ->
+      val resolved = com.example.AppConfig.resolveMediaUrl(url)
+      if (resolved.isBlank()) return false
+      val req = Request.Builder().url(resolved).get().build()
+      network.imageClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) return false
         val body = resp.body ?: return false
         FileOutputStream(dest).use { out -> body.byteStream().copyTo(out) }

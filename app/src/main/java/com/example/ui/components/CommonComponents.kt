@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.AppConfig
+import com.example.AppContainer
 import com.example.R
 import com.example.data.formatDuration
 import com.example.model.AnimeCard
@@ -92,10 +94,20 @@ fun AnimeImage(
     placeholderRes: Int = R.drawable.img_poster_placeholder_1797555400617,
 ) {
   val context = LocalContext.current
+  val imageLoader = remember(context) { AppContainer.get(context).imageLoader }
   val resolvedModel =
       remember(model) {
         when (model) {
-          is String -> if (model.startsWith("/") && File(model).exists()) File(model) else model.ifBlank { null }
+          is String -> {
+            val trimmed = model.trim()
+            if (trimmed.isEmpty()) {
+              null
+            } else if (trimmed.startsWith("/") && File(trimmed).exists()) {
+              File(trimmed)
+            } else {
+              AppConfig.resolveMediaUrl(trimmed).ifBlank { null }
+            }
+          }
           else -> model
         }
       }
@@ -111,6 +123,7 @@ fun AnimeImage(
       }
   AsyncImage(
       model = request,
+      imageLoader = imageLoader,
       contentDescription = contentDescription,
       modifier = modifier,
       contentScale = contentScale,
@@ -178,8 +191,9 @@ fun AnimePosterCard(
   Column(
       modifier =
           modifier
-              .clip(RoundedCornerShape(14.dp))
+              .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
               .clickable(onClick = onClick)
+              .padding(bottom = 2.dp)
               .testTag("anime_card_${item.id}"),
   ) {
     Surface(
@@ -386,8 +400,9 @@ fun ContinueWatchingCard(
       modifier =
           modifier
               .width(210.dp)
-              .clip(RoundedCornerShape(14.dp))
+              .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
               .clickable(onClick = onClick)
+              .padding(bottom = 2.dp)
               .testTag("continue_card_${item.episodeId}"),
   ) {
     Surface(

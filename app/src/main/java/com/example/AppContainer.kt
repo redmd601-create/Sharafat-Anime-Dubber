@@ -12,14 +12,12 @@ import com.example.data.NotificationHelper
 import com.example.data.download.EpisodeDownloadManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
-import com.example.data.network.BrowserCheckSolver
 import com.example.data.network.ConnectivityObserver
 import com.example.data.network.NetworkClient
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import okhttp3.OkHttpClient
 
 class AppContainer private constructor(context: Context) {
   val appContext: Context = context.applicationContext
@@ -43,43 +41,30 @@ class AppContainer private constructor(context: Context) {
           notifications = notifications,
       )
 
+  val imageLoader: ImageLoader = buildImageLoader()
+
   init {
-    configureCoil()
+    Coil.setImageLoader(imageLoader)
   }
 
-  private fun configureCoil() {
-    // Share any already-solved __test cookie with image fetches so posters load cleanly on free hosts.
-    val imageOkHttp =
-        OkHttpClient.Builder()
-            .addInterceptor { chain ->
-              val req = chain.request()
-              val origin = BrowserCheckSolver.originOf(req.url.toString())
-              val cookie = preferences.cachedCookie(origin)
-              val updated =
-                  if (!cookie.isNullOrBlank() && req.header("Cookie") == null) {
-                    req.newBuilder().header("Cookie", cookie).build()
-                  } else req
-              chain.proceed(updated)
-            }
-            .build()
-
-    val loader =
-        ImageLoader.Builder(appContext)
-            .okHttpClient(imageOkHttp)
-            .memoryCache {
-              MemoryCache.Builder(appContext)
-                  .maxSizePercent(0.18) // Gentle on 3-4 GB RAM phones.
-                  .build()
-            }
-            .diskCache {
-              DiskCache.Builder()
-                  .directory(File(appContext.cacheDir, "anime_img_cache"))
-                  .maxSizeBytes(80L * 1024L * 1024L)
-                  .build()
-            }
-            .respectCacheHeaders(false)
-            .build()
-    Coil.setImageLoader(loader)
+  private fun buildImageLoader(): ImageLoader {
+    // Clean up legacy cache folder in case an earlier build cached a 200 OK HTML check page.
+    runCatching { File(appContext.cacheDir, "anime_img_cache").deleteRecursively() }
+    return ImageLoader.Builder(appContext)
+        .okHttpClient(network.imageClient)
+        .memoryCache {
+          MemoryCache.Builder(appContext)
+              .maxSizePercent(0.18) // Gentle on 3-4 GB RAM phones.
+              .build()
+        }
+        .diskCache {
+          DiskCache.Builder()
+              .directory(File(appContext.cacheDir, "anime_img_cache_v2"))
+              .maxSizeBytes(80L * 1024L * 1024L)
+              .build()
+        }
+        .respectCacheHeaders(false)
+        .build()
   }
 
   companion object {

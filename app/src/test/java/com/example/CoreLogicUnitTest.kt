@@ -66,4 +66,18 @@ class CoreLogicUnitTest {
     assertEquals("1:02:03", formatDuration(3600 + 120 + 3))
     assertEquals("0 MB", formatBytes(0))
   }
+
+  @Test
+  fun `resolveMediaUrl normalizes media URLs safely`() {
+    val base = "https://example.site.je"
+    assertEquals("", AppConfig.resolveMediaUrl("   ", base))
+    assertEquals("https://cdn.example.com/a.jpg", AppConfig.resolveMediaUrl("https://cdn.example.com/a.jpg", base))
+    assertEquals("https://example.site.je/img/a.jpg", AppConfig.resolveMediaUrl("http://example.site.je/img/a.jpg", base))
+    assertEquals("https://cdn.example.com/a.jpg", AppConfig.resolveMediaUrl("//cdn.example.com/a.jpg", base))
+    assertEquals("https://example.site.je/uploads/a.jpg", AppConfig.resolveMediaUrl("/uploads/a.jpg", base))
+    assertEquals("https://example.site.je/uploads/my%20poster.jpg", AppConfig.resolveMediaUrl("uploads\\my poster.jpg", base))
+    assertEquals("https://example.site.je/uploads/a.png", AppConfig.resolveMediaUrl("./uploads/a.png", base))
+    assertEquals("data:image/png;base64,AAA", AppConfig.resolveMediaUrl("data:image/png;base64,AAA", base))
+    assertEquals("file:///tmp/a.jpg", AppConfig.resolveMediaUrl("file:///tmp/a.jpg", base))
+  }
 }

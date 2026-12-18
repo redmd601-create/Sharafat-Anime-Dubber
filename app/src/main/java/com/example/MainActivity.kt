@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
         navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     handleIntent(intent)
+    AppContainer.get(applicationContext) // Ensure Coil imageLoader and preferences are wired before rendering.
     setContent {
       MainApp(
           container = container,

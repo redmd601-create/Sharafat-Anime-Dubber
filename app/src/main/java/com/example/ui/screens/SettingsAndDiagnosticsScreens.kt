@@ -322,6 +322,12 @@ fun DiagnosticsScreen(
             }
         DiagRow(stringResource(R.string.diagnostics_check_status), checkText)
         DiagRow(stringResource(R.string.diagnostics_latency), "${result.latencyMs} ms")
+        result.sampleImageStatus?.let { imgStatus ->
+          val detail =
+              if (!result.sampleImageUrl.isNullOrBlank()) "$imgStatus\n${result.sampleImageUrl}"
+              else imgStatus
+          DiagRow("Sample image", detail)
+        }
       }
 
       Spacer(Modifier.height(6.dp))

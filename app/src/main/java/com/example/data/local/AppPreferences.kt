@@ -14,9 +14,14 @@ import com.example.model.ContinueItem
 import com.example.model.SiteConfig
 import com.example.model.UserProfile
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,8 +31,10 @@ class AppPreferences(context: Context) {
   private val dataStore = context.applicationContext.appDataStore
 
   // In-memory mirror for fast synchronous access inside OkHttp/Coil interceptors.
+  private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val cookieCache = ConcurrentHashMap<String, String>()
   @Volatile private var tokenCache: String? = null
+  @Volatile private var warmedUp: Boolean = false
 
   private object Keys {
     val AUTH_TOKEN = stringPreferencesKey("auth_token")
@@ -51,11 +58,24 @@ class AppPreferences(context: Context) {
         cookieCache[key.name.removePrefix("ck:")] = value
       }
     }
+    warmedUp = true
   }
 
   fun cachedToken(): String? = tokenCache
 
   fun cachedCookie(origin: String): String? = cookieCache[origin]
+
+  /** Safe to call from OkHttp background interceptor threads (never call on main thread). */
+  fun getCookieBlocking(origin: String): String? {
+    cookieCache[origin]?.let { return it }
+    if (warmedUp) return null
+    return runCatching { runBlocking { getCookie(origin) } }.getOrNull()
+  }
+
+  fun setCookieAsync(origin: String, cookie: String) {
+    cookieCache[origin] = cookie
+    ioScope.launch { runCatching { dataStore.edit { it[cookieKey(origin)] = cookie } } }
+  }
 
   suspend fun getCookie(origin: String): String? {
     cookieCache[origin]?.let { return it }
