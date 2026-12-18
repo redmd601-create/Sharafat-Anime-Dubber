@@ -24,7 +24,9 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +56,7 @@ import com.example.data.formatBytes
 import com.example.model.DownloadRecord
 import com.example.model.DownloadStatus
 import com.example.ui.components.AnimeImage
-import com.example.ui.components.DownloadActionButton
+import com.example.ui.components.DownloadDeleteConfirmDialog
 import com.example.ui.components.IllustratedStateView
 import com.example.ui.components.ImageSizePreset
 import com.example.ui.theme.MonoFontFamily
@@ -68,16 +70,18 @@ fun DownloadsScreen(
     isWifi: Boolean,
     wifiOnly: Boolean,
     onPlayEpisode: (Int) -> Unit,
-    onCancelDownload: (Int) -> Unit,
+    onPauseDownload: (Int) -> Unit,
+    onResumeDownload: (Int) -> Unit,
     onRetryDownload: (Int) -> Unit,
     onDeleteDownload: (Int) -> Unit,
     onDeleteAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  // When completely offline, only offer completed downloaded episodes.
+  // When completely offline, keep completed downloads and paused items (with saved partial bytes) visible.
   val visibleDownloads =
       remember(downloads, isOnline) {
-        if (isOnline) downloads else downloads.filter { it.status == DownloadStatus.DONE }
+        if (isOnline) downloads
+        else downloads.filter { it.status == DownloadStatus.DONE || it.status == DownloadStatus.PAUSED }
       }
   val grouped =
       remember(visibleDownloads) {
@@ -89,6 +93,7 @@ fun DownloadsScreen(
       }
   val expandedMap = remember { mutableStateMapOf<Int, Boolean>() }
   var confirmDeleteAll by remember { mutableStateOf(false) }
+  var pendingDelete by remember { mutableStateOf<DownloadRecord?>(null) }
 
   Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     if (downloads.isNotEmpty()) {
@@ -211,7 +216,7 @@ fun DownloadsScreen(
                   ) {
                     Box(
                         modifier =
-                            Modifier.width(88.dp)
+                            Modifier.width(78.dp)
                                 .aspectRatio(16f / 9f)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -262,12 +267,19 @@ fun DownloadsScreen(
                           )
                         }
                         DownloadStatus.DOWNLOADING -> {
+                          val statusText =
+                              when {
+                                rec.totalBytes > 0L ->
+                                    "${rec.progress}% • ${formatBytes(rec.sizeBytes)} / ${formatBytes(rec.totalBytes)}"
+                                rec.progress > 0 -> "Downloading ${rec.progress}%"
+                                else -> "Downloading ${formatBytes(rec.sizeBytes)}"
+                              }
                           Text(
-                              text =
-                                  if (rec.progress > 0) "Downloading ${rec.progress}%"
-                                  else "Downloading ${formatBytes(rec.sizeBytes)}",
+                              text = statusText,
                               style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
                               color = MaterialTheme.colorScheme.primary,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
                           )
                           Spacer(Modifier.height(4.dp))
                           if (rec.progress > 0) {
@@ -277,6 +289,33 @@ fun DownloadsScreen(
                             )
                           } else {
                             LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                            )
+                          }
+                        }
+                        DownloadStatus.PAUSED -> {
+                          val pausedText =
+                              when {
+                                !isOnline -> stringResource(R.string.downloads_paused_offline)
+                                rec.totalBytes > 0L ->
+                                    "${stringResource(R.string.action_paused)} • ${rec.progress}% (${formatBytes(rec.sizeBytes)} / ${formatBytes(rec.totalBytes)})"
+                                rec.sizeBytes > 0L ->
+                                    "${stringResource(R.string.action_paused)} • ${formatBytes(rec.sizeBytes)}"
+                                else -> stringResource(R.string.action_paused)
+                              }
+                          Text(
+                              text = pausedText,
+                              style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                              color = StatusWarning,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                          )
+                          if (rec.progress > 0) {
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { rec.progress / 100f },
+                                color = StatusWarning,
+                                trackColor = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
                             )
                           }
@@ -292,27 +331,64 @@ fun DownloadsScreen(
                         }
                       }
                     }
-                    if (rec.status == DownloadStatus.DONE) {
-                      IconButton(
-                          onClick = { onDeleteDownload(rec.episodeId) },
-                          modifier = Modifier.testTag("download_delete_${rec.episodeId}"),
-                      ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.action_delete),
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(21.dp),
-                        )
+                    when (rec.status) {
+                      DownloadStatus.DOWNLOADING,
+                      DownloadStatus.QUEUED -> {
+                        IconButton(
+                            onClick = { onPauseDownload(rec.episodeId) },
+                            modifier = Modifier.testTag("download_pause_${rec.episodeId}"),
+                        ) {
+                          Icon(
+                              imageVector = Icons.Rounded.Pause,
+                              contentDescription = stringResource(R.string.action_pause),
+                              tint = MaterialTheme.colorScheme.primary,
+                              modifier = Modifier.size(21.dp),
+                          )
+                        }
                       }
-                    } else {
-                      DownloadActionButton(
-                          record = rec,
-                          hasDownloadLink = rec.sourceUrl.isNotBlank(),
-                          onDownload = { onRetryDownload(rec.episodeId) },
-                          onCancel = { onCancelDownload(rec.episodeId) },
-                          onRetry = { onRetryDownload(rec.episodeId) },
-                          onPlayOffline = { onPlayEpisode(rec.episodeId) },
-                          onDelete = { onDeleteDownload(rec.episodeId) },
+                      DownloadStatus.PAUSED -> {
+                        IconButton(
+                            onClick = { onResumeDownload(rec.episodeId) },
+                            enabled = isOnline,
+                            modifier = Modifier.testTag("download_resume_${rec.episodeId}"),
+                        ) {
+                          Icon(
+                              imageVector = Icons.Rounded.PlayArrow,
+                              contentDescription = stringResource(R.string.action_resume),
+                              tint =
+                                  if (isOnline) MaterialTheme.colorScheme.primary
+                                  else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                              modifier = Modifier.size(22.dp),
+                          )
+                        }
+                      }
+                      DownloadStatus.ERROR -> {
+                        IconButton(
+                            onClick = { onRetryDownload(rec.episodeId) },
+                            enabled = isOnline,
+                            modifier = Modifier.testTag("download_retry_${rec.episodeId}"),
+                        ) {
+                          Icon(
+                              imageVector = Icons.Rounded.Refresh,
+                              contentDescription = stringResource(R.string.action_retry),
+                              tint =
+                                  if (isOnline) MaterialTheme.colorScheme.primary
+                                  else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                              modifier = Modifier.size(21.dp),
+                          )
+                        }
+                      }
+                      DownloadStatus.DONE -> Unit
+                    }
+                    IconButton(
+                        onClick = { pendingDelete = rec },
+                        modifier = Modifier.testTag("download_delete_${rec.episodeId}"),
+                    ) {
+                      Icon(
+                          imageVector = Icons.Rounded.DeleteOutline,
+                          contentDescription = stringResource(R.string.action_delete),
+                          tint = MaterialTheme.colorScheme.error,
+                          modifier = Modifier.size(21.dp),
                       )
                     }
                   }
@@ -323,6 +399,17 @@ fun DownloadsScreen(
         }
       }
     }
+  }
+
+  pendingDelete?.let { rec ->
+    DownloadDeleteConfirmDialog(
+        itemLabel = "${rec.animeTitle} • Ep ${rec.number}",
+        onConfirm = {
+          pendingDelete = null
+          onDeleteDownload(rec.episodeId)
+        },
+        onDismiss = { pendingDelete = null },
+    )
   }
 
   if (confirmDeleteAll) {

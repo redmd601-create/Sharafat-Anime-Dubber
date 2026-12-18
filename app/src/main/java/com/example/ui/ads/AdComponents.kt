@@ -77,6 +77,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -107,19 +108,29 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private const val CHROME_PACKAGE = "com.android.chrome"
-private const val RECENT_TAP_WINDOW_MS = 2_500L
+internal const val RECENT_TAP_WINDOW_MS = 2_500L
 private const val FALLBACK_TAP_DELAY_MS = 350L
-private const val EXTERNAL_OPEN_DEBOUNCE_MS = 1_200L
+internal const val EXTERNAL_OPEN_DEBOUNCE_MS = 1_200L
 
 private val AdBadgeShape = RoundedCornerShape(6.dp)
 private val SkipButtonShape = RoundedCornerShape(10.dp)
 private val SocialBarCloseBg = Color(0xCC0B0B12)
 
 private const val MEASURE_SOCIAL_BAR_JS =
-    "(function(){var m=0;var e=document.body?document.body.querySelectorAll('div,iframe,a,aside,section,ins,span'):[];" +
-        "for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();var s=window.getComputedStyle(e[i]);" +
-        "if(r.width>40&&r.height>18&&s.display!=='none'&&s.visibility!=='hidden'&&parseFloat(s.opacity||'1')>0.05){" +
-        "if(r.height>m)m=r.height;}}return Math.round(m);})();"
+    "(function(){" +
+        "var m=0;var sel='div,iframe,a,aside,section,ins,span,img,article,button';" +
+        "function scan(root){if(!root||!root.querySelectorAll)return;" +
+        "var list=root.querySelectorAll(sel);" +
+        "for(var i=0;i<list.length;i++){var el=list[i];" +
+        "if(el.shadowRoot)scan(el.shadowRoot);" +
+        "var r=el.getBoundingClientRect();var s=window.getComputedStyle(el);" +
+        "if(r.width>=60&&r.height>=24&&s.display!=='none'&&s.visibility!=='hidden'&&parseFloat(s.opacity||'1')>0.05){" +
+        "if(r.height>m)m=r.height;}}}" +
+        "scan(document.documentElement);" +
+        "var roots=window.__sbRoots||[];" +
+        "for(var j=0;j<roots.length;j++){scan(roots[j]);}" +
+        "if(m===0&&window.__sbErr===1)return -1;" +
+        "return Math.round(m);})();"
 
 @Immutable
 data class InterstitialAdRequest(
@@ -152,7 +163,7 @@ fun openInExternalBrowser(context: Context, rawUrl: String?): Boolean {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun configureSandboxedAdSettings(settings: WebSettings) {
+internal fun configureSandboxedAdSettings(settings: WebSettings) {
   settings.javaScriptEnabled = true
   settings.domStorageEnabled = true
   settings.allowFileAccess = false
@@ -175,7 +186,7 @@ private fun configureSandboxedAdSettings(settings: WebSettings) {
   }
 }
 
-private fun enableAdCookies(webView: WebView) {
+internal fun enableAdCookies(webView: WebView) {
   runCatching {
     val cm = CookieManager.getInstance()
     cm.setAcceptCookie(true)
@@ -189,7 +200,7 @@ private val SafeDetachedWebViewClient =
       override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = true
     }
 
-private fun destroyWebViewCleanly(webView: WebView, destroyed: AtomicBoolean = AtomicBoolean(false)) {
+internal fun destroyWebViewCleanly(webView: WebView, destroyed: AtomicBoolean = AtomicBoolean(false)) {
   if (!destroyed.compareAndSet(false, true)) return
   runCatching {
     webView.setOnTouchListener(null)
@@ -204,7 +215,7 @@ private fun destroyWebViewCleanly(webView: WebView, destroyed: AtomicBoolean = A
   }
 }
 
-private fun createSandboxedAdChromeClient(
+internal fun createSandboxedAdChromeClient(
     mainHandler: Handler,
     handlerToken: Any,
     wasRecentlyTapped: () -> Boolean,
@@ -698,11 +709,11 @@ fun SocialBarAdHost(
   var rendererFailed by remember { mutableStateOf(false) }
   var everAllowed by remember { mutableStateOf(false) }
   var hasContent by remember { mutableStateOf(false) }
-  var measuredHeightDp by remember { mutableIntStateOf(92) }
+  var measuredHeightDp by remember { mutableIntStateOf(96) }
 
   LaunchedEffect(dismissed, rendererFailed, isOnline, showSplash, hasActiveAd) {
     if (!everAllowed && !dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd) {
-      delay(1_200L)
+      delay(1_800L)
       if (!dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd) {
         everAllowed = true
       }
@@ -745,12 +756,20 @@ fun SocialBarAdHost(
     }
   }
 
-  // Lightly measure whether the Social Bar script has rendered visible content without a JS bridge.
+  // Continuously probe (including Shadow DOM roots) without a JS bridge, retrying once on failure/timeout.
   LaunchedEffect(shouldPause) {
     if (shouldPause) return@LaunchedEffect
     var ticks = 0
+    var retries = 0
+    val baseUrl = "${AppConfig.normalizedBaseUrl()}/"
     while (true) {
-      delay(if (ticks < 10) 1_500L else 4_000L)
+      delay(
+          when {
+            ticks < 10 -> 1_500L
+            !hasContent -> 4_000L
+            else -> 6_000L
+          }
+      )
       if (latestShouldPause || isDestroyed.get()) break
       ticks++
       val wv = webViewRef.get() ?: continue
@@ -758,25 +777,39 @@ fun SocialBarAdHost(
         wv.evaluateJavascript(MEASURE_SOCIAL_BAR_JS) { raw ->
           if (isDestroyed.get()) return@evaluateJavascript
           val h = raw?.trim()?.trim('"')?.toIntOrNull() ?: 0
-          if (h > 18) {
-            measuredHeightDp = (h + 12).coerceIn(64, 120)
-            hasContent = true
-          } else if (hasContent) {
-            hasContent = false
+          when {
+            h > 20 -> {
+              measuredHeightDp = (h + 12).coerceIn(72, 180)
+              hasContent = true
+            }
+            h == -1 && retries < 2 -> {
+              retries++
+              hasContent = false
+              runCatching { wv.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null) }
+            }
+            hasContent -> {
+              hasContent = false
+            }
           }
         }
       }
-      if (ticks >= 15 && !hasContent) break
+      if (!hasContent && ticks == 14 && retries < 1) {
+        retries++
+        runCatching { wv.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null) }
+      }
     }
   }
 
-  val containerHeight = if (shouldBeVisible) measuredHeightDp.dp else 0.dp
+  // Keep a 1.dp invisible strip while probing so Chromium keeps JS timers and IntersectionObserver active.
+  val containerHeight = if (shouldBeVisible) measuredHeightDp.dp else if (!shouldPause) 1.dp else 0.dp
+  val webViewHeight = if (shouldBeVisible) measuredHeightDp.dp else 280.dp
   Box(
       modifier =
           modifier
               .fillMaxWidth()
               .then(if (shouldBeVisible && includeNavBarPadding) Modifier.navigationBarsPadding() else Modifier)
               .height(containerHeight)
+              .alpha(if (shouldBeVisible) 1f else 0.01f)
               .clipToBounds()
               .testTag("social_bar_ad_host"),
   ) {
@@ -869,7 +902,7 @@ fun SocialBarAdHost(
           if (webViewRef.get() === wv) webViewRef.set(null)
           destroyWebViewCleanly(wv, isDestroyed)
         },
-        modifier = Modifier.fillMaxWidth().requiredHeight(measuredHeightDp.coerceAtLeast(100).dp),
+        modifier = Modifier.fillMaxWidth().requiredHeight(webViewHeight),
     )
 
     if (shouldBeVisible) {

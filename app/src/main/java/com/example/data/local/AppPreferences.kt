@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -42,6 +43,7 @@ class AppPreferences(context: Context) {
     val APP_CONFIG_JSON = stringPreferencesKey("app_config_json")
     val WIFI_ONLY = booleanPreferencesKey("wifi_only")
     val LAST_SEEN_TIME = stringPreferencesKey("last_seen_time")
+    val LAST_SEEN_MAX_ANIME_ID = intPreferencesKey("last_seen_max_anime_id")
     val UPDATE_DISMISSED_AT = longPreferencesKey("update_dismissed_at")
     val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     val GUEST_CONTINUE = stringPreferencesKey("guest_continue")
@@ -168,6 +170,14 @@ class AppPreferences(context: Context) {
   suspend fun setLastSeenTime(serverTime: String) {
     if (serverTime.isNotBlank()) {
       dataStore.edit { it[Keys.LAST_SEEN_TIME] = serverTime }
+    }
+  }
+
+  suspend fun getLastSeenMaxAnimeId(): Int? = dataStore.data.first()[Keys.LAST_SEEN_MAX_ANIME_ID]
+
+  suspend fun setLastSeenMaxAnimeId(id: Int) {
+    if (id > 0) {
+      dataStore.edit { it[Keys.LAST_SEEN_MAX_ANIME_ID] = id }
     }
   }
 

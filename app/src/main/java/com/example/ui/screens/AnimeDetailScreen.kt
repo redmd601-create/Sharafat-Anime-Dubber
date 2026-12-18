@@ -69,6 +69,7 @@ import com.example.R
 import com.example.data.download.DownloadEnqueueRequest
 import com.example.model.ContinueItem
 import com.example.model.DownloadRecord
+import com.example.model.DownloadStatus
 import com.example.model.EpisodeItem
 import com.example.model.ExploreFilter
 import com.example.ui.components.AnimeImage
@@ -80,6 +81,7 @@ import com.example.ui.components.OfflineBanner
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StarGold
+import com.example.ui.theme.StatusWarning
 import com.example.viewmodel.DetailUiState
 import java.text.NumberFormat
 import java.util.Locale
@@ -109,6 +111,8 @@ fun AnimeDetailScreen(
     onShare: (title: String) -> Unit,
     onDownloadEpisode: (DownloadEnqueueRequest) -> Unit,
     onDownloadSeason: (List<DownloadEnqueueRequest>) -> Unit,
+    onPauseDownload: (Int) -> Unit,
+    onResumeDownload: (Int) -> Unit,
     onCancelDownload: (Int) -> Unit,
     onRetryDownload: (Int) -> Unit,
     onDeleteDownload: (Int) -> Unit,
@@ -521,11 +525,14 @@ fun AnimeDetailScreen(
             items(seasonEpisodes, key = { "ep_${it.id}" }, contentType = { "episode" }) { ep ->
               val rec = downloadsByEpisode[ep.id]
               EpisodeListRow(
+                  animeTitle = anime.title,
                   episode = ep,
                   fallbackThumb = fallbackThumb,
                   downloadRecord = rec,
                   onClick = { onWatchEpisode(ep.id) },
                   onDownload = { onDownloadEpisode(toRequest(ep)) },
+                  onPause = { onPauseDownload(ep.id) },
+                  onResume = { onResumeDownload(ep.id) },
                   onCancel = { onCancelDownload(ep.id) },
                   onRetry = { onRetryDownload(ep.id) },
                   onDelete = { onDeleteDownload(ep.id) },
@@ -602,11 +609,14 @@ private fun MetaPill(
 
 @Composable
 private fun EpisodeListRow(
+    animeTitle: String,
     episode: EpisodeItem,
     fallbackThumb: String,
     downloadRecord: DownloadRecord?,
     onClick: () -> Unit,
     onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
@@ -681,15 +691,29 @@ private fun EpisodeListRow(
             overflow = TextOverflow.Ellipsis,
         )
       }
+      if (downloadRecord?.status == DownloadStatus.PAUSED) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text =
+                if (downloadRecord.progress > 0) "${stringResource(R.string.action_paused)} • ${downloadRecord.progress}%"
+                else stringResource(R.string.action_paused),
+            style = MaterialTheme.typography.labelSmall,
+            color = StatusWarning,
+            maxLines = 1,
+        )
+      }
     }
     DownloadActionButton(
         record = downloadRecord,
         hasDownloadLink = episode.dl.isNotBlank(),
         onDownload = onDownload,
+        onPause = onPause,
+        onResume = onResume,
         onCancel = onCancel,
         onRetry = onRetry,
         onPlayOffline = onClick,
         onDelete = onDelete,
+        itemLabel = "$animeTitle • Ep ${episode.number}",
     )
   }
 }

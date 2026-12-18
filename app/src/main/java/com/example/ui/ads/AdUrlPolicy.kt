@@ -122,13 +122,53 @@ object AdUrlPolicy {
     return isAllowedInAppUrl(trimmed)
   }
 
+  private val BANNER_KEY_REGEX = Regex("""^[a-fA-F0-9]{16,64}$""")
+
   /** Builds a minimal transparent HTML host document for a validated HTTPS social-bar script URL. */
   fun buildSocialBarHtml(scriptUrl: String): String? {
     if (!isAllowedInAppUrl(scriptUrl)) return null
     if (scriptUrl.any { it == '"' || it == '\'' || it == '<' || it == '>' }) return null
+    // Record shadow roots locally (no JS bridge) so Kotlin can measure injected Social Bar widgets.
+    val shadowHook =
+        "(function(){var r=[];var o=Element.prototype.attachShadow;" +
+            "if(o){Element.prototype.attachShadow=function(i){var s=o.call(this,i);r.push(s);return s;};}" +
+            "window.__sbRoots=r;window.__sbErr=0;})();"
     return "<!doctype html><html><head><meta charset=\"utf-8\">" +
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
-        "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent!important;overflow:hidden;}*{box-sizing:border-box;}</style>" +
-        "</head><body><script data-cfasync=\"false\" src=\"$scriptUrl\"></script></body></html>"
+        "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent!important;overflow:visible;}*{box-sizing:border-box;}</style>" +
+        "<script>$shadowHook</script>" +
+        "</head><body><script id=\"sb-src\" data-cfasync=\"false\" src=\"$scriptUrl\" onerror=\"window.__sbErr=1\"></script></body></html>"
+  }
+
+  /**
+   * Builds a centered, responsively scaled transparent HTML host for a validated `atOptions`
+   * iframe banner ad (e.g. 728x90 scaled cleanly to fit phone and tablet widths).
+   */
+  fun buildBannerAdHtml(
+      key: String,
+      scriptUrl: String,
+      width: Int = 728,
+      height: Int = 90,
+  ): String? {
+    val cleanKey = key.trim()
+    if (!BANNER_KEY_REGEX.matches(cleanKey)) return null
+    if (!isAllowedInAppUrl(scriptUrl)) return null
+    if (scriptUrl.any { it == '"' || it == '\'' || it == '<' || it == '>' }) return null
+    if (width !in 50..1200 || height !in 30..400) return null
+    return "<!doctype html><html><head><meta charset=\"utf-8\">" +
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
+        "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent!important;overflow:hidden;display:flex;align-items:center;justify-content:center;}" +
+        "#ad-wrap{width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;}" +
+        "#ad-slot{width:${width}px;height:${height}px;transform-origin:center center;flex:0 0 auto;display:flex;align-items:center;justify-content:center;}" +
+        "</style></head><body><div id=\"ad-wrap\"><div id=\"ad-slot\">" +
+        "<script>atOptions = {'key' : '$cleanKey','format' : 'iframe','height' : $height,'width' : $width,'params' : {}};</script>" +
+        "<script data-cfasync=\"false\" src=\"$scriptUrl\"></script>" +
+        "</div></div>" +
+        "<script>(function(){function fit(){var s=document.getElementById('ad-slot');if(!s)return;" +
+        "var vw=window.innerWidth||document.documentElement.clientWidth||360;" +
+        "var vh=window.innerHeight||document.documentElement.clientHeight||50;" +
+        "var sc=Math.min(1,vw/$width,vh/$height);if(sc>0){s.style.transform='scale('+sc.toFixed(4)+')';}}" +
+        "fit();window.addEventListener('resize',fit);setTimeout(fit,400);setTimeout(fit,1500);})();</script>" +
+        "</body></html>"
   }
 }

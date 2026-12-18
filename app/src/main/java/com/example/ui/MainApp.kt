@@ -101,6 +101,7 @@ import com.example.R
 import com.example.model.DownloadStatus
 import com.example.model.ExploreFilter
 import com.example.model.SiteConfig
+import com.example.ui.ads.BannerAdHost
 import com.example.ui.ads.SmartlinkAdOverlay
 import com.example.ui.ads.SocialBarAdHost
 import com.example.ui.components.AnimeImage
@@ -152,6 +153,7 @@ object Routes {
 
 sealed interface DeepLinkTarget {
   data class Episode(val id: Int) : DeepLinkTarget
+  data class Anime(val id: Int) : DeepLinkTarget
   data object Downloads : DeepLinkTarget
 }
 
@@ -210,7 +212,7 @@ fun MainApp(
 
     val startDestination = remember { if (appViewModel.initialOffline) Routes.DOWNLOADS else Routes.HOME }
 
-    // Runtime notification permission request (Android 13+) when first download starts.
+    // Runtime notification permission request (Android 13+) after launch and on first download.
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
       appViewModel.requestNotifPermission.collect {
@@ -244,7 +246,7 @@ fun MainApp(
 
     fun openEpisodeWithAd(episodeId: Int) {
       playerFullscreen = false
-      appViewModel.showEpisodeAdThen {
+      appViewModel.showEpisodeAdThen(forWatchEpisodeId = episodeId) {
         navController.navigate(Routes.watch(episodeId))
       }
     }
@@ -315,6 +317,10 @@ fun MainApp(
       deepLinks.collect { target ->
         when (target) {
           is DeepLinkTarget.Episode -> openEpisodeWithAd(target.id)
+          is DeepLinkTarget.Anime -> {
+            playerFullscreen = false
+            navController.navigate(Routes.anime(target.id))
+          }
           DeepLinkTarget.Downloads -> navigateToTab(Routes.DOWNLOADS)
         }
       }
@@ -390,6 +396,12 @@ fun MainApp(
                 Column {
                   SocialBarAdHost(
                       appViewModel = appViewModel,
+                      isFullscreen = playerFullscreen,
+                      includeNavBarPadding = false,
+                  )
+                  BannerAdHost(
+                      appViewModel = appViewModel,
+                      currentRoute = currentRoute,
                       isFullscreen = playerFullscreen,
                       includeNavBarPadding = !showBottomBar,
                   )
@@ -497,7 +509,8 @@ fun MainApp(
                       isWifi = networkState.isWifi,
                       wifiOnly = wifiOnly,
                       onPlayEpisode = ::openEpisodeWithAd,
-                      onCancelDownload = { appViewModel.cancelDownload(it) },
+                      onPauseDownload = { appViewModel.pauseDownload(it) },
+                      onResumeDownload = { appViewModel.resumeDownload(it) },
                       onRetryDownload = { appViewModel.retryDownload(it) },
                       onDeleteDownload = { appViewModel.deleteDownload(it) },
                       onDeleteAll = { appViewModel.deleteAllDownloads() },
@@ -625,8 +638,10 @@ fun MainApp(
                       onWatchEpisode = ::openEpisodeWithAd,
                       onToggleSave = { appViewModel.toggleSave(animeId, isSaved) },
                       onShare = { title -> shareText(title, AppConfig.shareAnimeUrl(animeId, appViewModel.siteConfig.value.shareBase)) },
-                      onDownloadEpisode = { appViewModel.enqueueDownload(it) },
-                      onDownloadSeason = { appViewModel.enqueueSeason(it) },
+                      onDownloadEpisode = { appViewModel.requestEpisodeDownload(it, fromWatchScreen = false) },
+                      onDownloadSeason = { appViewModel.requestSeasonDownload(it) },
+                      onPauseDownload = { appViewModel.pauseDownload(it) },
+                      onResumeDownload = { appViewModel.resumeDownload(it) },
                       onCancelDownload = { appViewModel.cancelDownload(it) },
                       onRetryDownload = { appViewModel.retryDownload(it) },
                       onDeleteDownload = { appViewModel.deleteDownload(it) },
@@ -663,6 +678,20 @@ fun MainApp(
                   LaunchedEffect(watchState.hostBlocked) {
                     if (watchState.hostBlocked) appViewModel.markHostBlocked(true)
                   }
+                  DisposableEffect(entry.lifecycle) {
+                    val observer = LifecycleEventObserver { _, event ->
+                      if (event == Lifecycle.Event.ON_STOP && appViewModel.activeAd.value == null) {
+                        appViewModel.clearWatchAdUnlock()
+                      }
+                    }
+                    entry.lifecycle.addObserver(observer)
+                    onDispose {
+                      entry.lifecycle.removeObserver(observer)
+                      if (appViewModel.activeAd.value == null) {
+                        appViewModel.clearWatchAdUnlock()
+                      }
+                    }
+                  }
                   WatchScreen(
                       uiState = watchState,
                       isOnline = isOnline,
@@ -673,6 +702,7 @@ fun MainApp(
                       onFullscreenChange = { playerFullscreen = it },
                       onBack = {
                         playerFullscreen = false
+                        appViewModel.clearWatchAdUnlock()
                         safePopBack()
                       },
                       onRetry = {
@@ -681,7 +711,7 @@ fun MainApp(
                       },
                       onSelectEpisode = { newId ->
                         playerFullscreen = false
-                        appViewModel.showEpisodeAdThen { watchVm.loadEpisode(newId) }
+                        appViewModel.showEpisodeAdThen(forWatchEpisodeId = newId) { watchVm.loadEpisode(newId) }
                       },
                       onSelectSeason = { watchVm.selectSeason(it) },
                       onToggleSave = { animeId, currentlySaved ->
@@ -692,12 +722,15 @@ fun MainApp(
                       },
                       onReportProgress = { appViewModel.recordLocalProgressImmediate(it) },
                       onReportView = { watchVm.reportViewOnce(it) },
-                      onDownloadEpisode = { appViewModel.enqueueDownload(it) },
+                      onDownloadEpisode = { appViewModel.requestEpisodeDownload(it, fromWatchScreen = true) },
+                      onPauseDownload = { appViewModel.pauseDownload(it) },
+                      onResumeDownload = { appViewModel.resumeDownload(it) },
                       onCancelDownload = { appViewModel.cancelDownload(it) },
                       onRetryDownload = { appViewModel.retryDownload(it) },
                       onDeleteDownload = { appViewModel.deleteDownload(it) },
                       onOpenAnime = { animeId ->
                         playerFullscreen = false
+                        appViewModel.clearWatchAdUnlock()
                         navController.navigate(Routes.anime(animeId))
                       },
                   )

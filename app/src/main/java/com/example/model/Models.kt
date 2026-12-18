@@ -266,6 +266,7 @@ data class ProfileUpdateResponse(
 enum class DownloadStatus {
   QUEUED,
   DOWNLOADING,
+  PAUSED,
   DONE,
   ERROR,
 }
@@ -284,6 +285,7 @@ data class DownloadRecord(
     val filePath: String,
     val sourceUrl: String,
     val sizeBytes: Long,
+    val totalBytes: Long = 0L,
     val status: DownloadStatus,
     val progress: Int,
     val errorMessage: String,

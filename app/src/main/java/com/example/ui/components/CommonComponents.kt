@@ -25,11 +25,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -80,6 +84,7 @@ import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StarGold
 import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 import java.io.File
 
 enum class ImageSizePreset(val widthPx: Int, val heightPx: Int) {
@@ -559,6 +564,34 @@ fun ContinueWatchingCard(
 }
 
 @Composable
+fun DownloadDeleteConfirmDialog(
+    itemLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+  AlertDialog(
+      onDismissRequest = onDismiss,
+      title = { Text(stringResource(R.string.downloads_delete_title)) },
+      text = {
+        Text(
+            if (itemLabel.isNotBlank()) stringResource(R.string.downloads_delete_confirm, itemLabel)
+            else stringResource(R.string.downloads_delete_confirm_generic)
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = onConfirm, modifier = Modifier.testTag("download_delete_confirm_button")) {
+          Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = onDismiss, modifier = Modifier.testTag("download_delete_cancel_button")) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+  )
+}
+
+@Composable
 fun DownloadActionButton(
     record: DownloadRecord?,
     hasDownloadLink: Boolean,
@@ -568,8 +601,13 @@ fun DownloadActionButton(
     onPlayOffline: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
+    canResume: Boolean = true,
+    itemLabel: String = "",
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
+  var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
   Box(modifier = modifier, contentAlignment = Alignment.Center) {
     when (record?.status) {
@@ -591,7 +629,7 @@ fun DownloadActionButton(
       }
       DownloadStatus.QUEUED -> {
         IconButton(
-            onClick = onCancel,
+            onClick = { menuExpanded = true },
             modifier = Modifier.testTag("download_btn_queued"),
         ) {
           Box(contentAlignment = Alignment.Center) {
@@ -603,11 +641,35 @@ fun DownloadActionButton(
             )
           }
         }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.downloads_pause_download)) },
+              onClick = {
+                menuExpanded = false
+                onPause()
+              },
+              leadingIcon = { Icon(Icons.Rounded.Pause, null, modifier = Modifier.size(18.dp)) },
+          )
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+              onClick = {
+                menuExpanded = false
+                pendingDeleteAction = onCancel
+              },
+              leadingIcon = {
+                Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+              },
+          )
+        }
       }
       DownloadStatus.DOWNLOADING -> {
-        val desc = "Downloading ${record.progress} percent. Tap to cancel."
+        val desc = "Downloading ${record.progress} percent. Tap for options."
         IconButton(
-            onClick = onCancel,
+            onClick = { menuExpanded = true },
             modifier = Modifier.semantics { contentDescription = desc }.testTag("download_btn_progress"),
         ) {
           Box(contentAlignment = Alignment.Center, modifier = Modifier.size(32.dp)) {
@@ -626,13 +688,85 @@ fun DownloadActionButton(
               )
             } else {
               Icon(
-                  imageVector = Icons.Rounded.Close,
+                  imageVector = Icons.Rounded.Pause,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.onBackground,
                   modifier = Modifier.size(12.dp),
               )
             }
           }
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.downloads_pause_download)) },
+              onClick = {
+                menuExpanded = false
+                onPause()
+              },
+              leadingIcon = { Icon(Icons.Rounded.Pause, null, modifier = Modifier.size(18.dp)) },
+          )
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+              onClick = {
+                menuExpanded = false
+                pendingDeleteAction = onCancel
+              },
+              leadingIcon = {
+                Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+              },
+          )
+        }
+      }
+      DownloadStatus.PAUSED -> {
+        val desc = "Paused at ${record.progress} percent. Tap to resume or delete."
+        IconButton(
+            onClick = { menuExpanded = true },
+            modifier = Modifier.semantics { contentDescription = desc }.testTag("download_btn_paused"),
+        ) {
+          Box(contentAlignment = Alignment.Center, modifier = Modifier.size(32.dp)) {
+            CircularProgressIndicator(
+                progress = { (record.progress / 100f).coerceIn(0.05f, 1f) },
+                modifier = Modifier.size(30.dp),
+                strokeWidth = 2.5.dp,
+                color = StatusWarning,
+                trackColor = MaterialTheme.colorScheme.outlineVariant,
+            )
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = StatusWarning,
+                modifier = Modifier.size(15.dp),
+            )
+          }
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.downloads_resume_download)) },
+              enabled = canResume,
+              onClick = {
+                menuExpanded = false
+                onResume()
+              },
+              leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp)) },
+          )
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+              onClick = {
+                menuExpanded = false
+                pendingDeleteAction = onDelete
+              },
+              leadingIcon = {
+                Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+              },
+          )
         }
       }
       DownloadStatus.DONE -> {
@@ -664,17 +798,17 @@ fun DownloadActionButton(
               text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
               onClick = {
                 menuExpanded = false
-                onDelete()
+                pendingDeleteAction = onDelete
               },
               leadingIcon = {
-                Icon(Icons.Rounded.Close, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
               },
           )
         }
       }
       DownloadStatus.ERROR -> {
         IconButton(
-            onClick = onRetry,
+            onClick = { menuExpanded = true },
             modifier = Modifier.testTag("download_btn_error"),
         ) {
           Icon(
@@ -684,8 +818,43 @@ fun DownloadActionButton(
               modifier = Modifier.size(22.dp),
           )
         }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_retry)) },
+              onClick = {
+                menuExpanded = false
+                onRetry()
+              },
+              leadingIcon = { Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp)) },
+          )
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },
+              onClick = {
+                menuExpanded = false
+                pendingDeleteAction = onDelete
+              },
+              leadingIcon = {
+                Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+              },
+          )
+        }
       }
     }
+  }
+
+  pendingDeleteAction?.let { action ->
+    DownloadDeleteConfirmDialog(
+        itemLabel = itemLabel,
+        onConfirm = {
+          pendingDeleteAction = null
+          action()
+        },
+        onDismiss = { pendingDeleteAction = null },
+    )
   }
 }
 

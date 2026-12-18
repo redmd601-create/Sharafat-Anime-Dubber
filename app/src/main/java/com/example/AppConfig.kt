@@ -26,6 +26,10 @@ object AppConfig {
 
   const val AD_SMARTLINK_URL: String = "https://araplhn.org/4/ae421ed7ffbfc13e1226099ffb39483e"
   const val AD_SOCIAL_BAR_SCRIPT_URL: String = "https://bauval.org/14/2d774df777082fe4388f3209110bfbeb"
+  const val AD_BANNER_KEY: String = "6556d13804f9b2c9d724c1e4b5940875"
+  const val AD_BANNER_SCRIPT_URL: String = "https://bauval.org/22/6556d13804f9b2c9d724c1e4b5940875"
+  const val AD_BANNER_WIDTH: Int = 728
+  const val AD_BANNER_HEIGHT: Int = 90
   const val AD_LAUNCH_SECONDS: Int = 8
   const val AD_EPISODE_SECONDS: Int = 5
 

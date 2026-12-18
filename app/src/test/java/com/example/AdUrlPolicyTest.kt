@@ -116,4 +116,18 @@ class AdUrlPolicyTest {
     assertFalse(AdUrlPolicy.isAllowedSubframeUrl("file:///etc/passwd"))
     assertFalse(AdUrlPolicy.isAllowedSubframeUrl("http://example.com/insecure"))
   }
+
+  @Test
+  fun buildBannerAdHtml_embedsValidatedOptionsAndRejectsInjection() {
+    val html = AdUrlPolicy.buildBannerAdHtml(AppConfig.AD_BANNER_KEY, AppConfig.AD_BANNER_SCRIPT_URL, 728, 90)
+    assertNotNull(html)
+    assertTrue(html!!.contains(AppConfig.AD_BANNER_KEY))
+    assertTrue(html.contains(AppConfig.AD_BANNER_SCRIPT_URL))
+    assertTrue(html.contains("data-cfasync=\"false\""))
+
+    assertNull(AdUrlPolicy.buildBannerAdHtml("bad-key!", AppConfig.AD_BANNER_SCRIPT_URL))
+    assertNull(AdUrlPolicy.buildBannerAdHtml("';alert(1);//", AppConfig.AD_BANNER_SCRIPT_URL))
+    assertNull(AdUrlPolicy.buildBannerAdHtml(AppConfig.AD_BANNER_KEY, "http://bauval.org/22/test"))
+    assertNull(AdUrlPolicy.buildBannerAdHtml(AppConfig.AD_BANNER_KEY, "https://bauval.org/22/a\" onclick=\"x"))
+  }
 }

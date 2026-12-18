@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -21,10 +22,13 @@ class NotificationHelper(private val context: Context) {
     const val CHANNEL_DOWNLOADS = "sharafat_downloads"
     const val CHANNEL_EPISODES = "sharafat_new_episodes"
     const val EXTRA_EPISODE_ID = "open_episode_id"
+    const val EXTRA_ANIME_ID = "open_anime_id"
     const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
     private const val PROGRESS_ID_BASE = 10_000
     private const val COMPLETE_ID_BASE = 20_000
     private const val ERROR_ID_BASE = 30_000
+    private const val NEW_EPISODE_ID = 40_001
+    private const val NEW_ANIME_ID = 40_002
   }
 
   init {
@@ -147,7 +151,13 @@ class NotificationHelper(private val context: Context) {
     runCatching { NotificationManagerCompat.from(appContext).notify(ERROR_ID_BASE + episodeId, notif) }
   }
 
-  fun notifyNewEpisodes(count: Int, firstEpisodeId: Int, firstTitle: String) {
+  fun notifyNewEpisodes(
+      count: Int,
+      firstEpisodeId: Int,
+      animeTitle: String,
+      episodeNumber: Int,
+      artwork: Bitmap? = null,
+  ) {
     if (!hasPermission() || count <= 0) return
     val intent =
         Intent(appContext, MainActivity::class.java).apply {
@@ -157,21 +167,86 @@ class NotificationHelper(private val context: Context) {
     val pending =
         PendingIntent.getActivity(
             appContext,
-            40_001,
+            NEW_EPISODE_ID,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    val safeTitle = animeTitle.ifBlank { appContext.getString(R.string.app_name) }
+    val title =
+        if (count == 1) appContext.getString(R.string.notif_new_release_single_title, safeTitle)
+        else appContext.getString(R.string.notif_new_release_multi_title, count)
     val text =
-        if (count == 1) "$firstTitle is out now"
-        else "$count new episodes including $firstTitle"
-    val notif =
+        if (count == 1) appContext.getString(R.string.notif_new_release_single_body, episodeNumber)
+        else appContext.getString(R.string.notif_new_release_multi_body, safeTitle, episodeNumber, count - 1)
+    val builder =
         NotificationCompat.Builder(appContext, CHANNEL_EPISODES)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(appContext.getString(R.string.notif_new_episodes_title))
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(pending)
-            .build()
-    runCatching { NotificationManagerCompat.from(appContext).notify(40_001, notif) }
+    if (artwork != null && !artwork.isRecycled) {
+      builder
+          .setLargeIcon(artwork)
+          .setStyle(
+              NotificationCompat.BigPictureStyle()
+                  .bigPicture(artwork)
+                  .bigLargeIcon(null as Bitmap?)
+                  .setBigContentTitle(title)
+                  .setSummaryText(text)
+          )
+    } else {
+      builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+    }
+    runCatching { NotificationManagerCompat.from(appContext).notify(NEW_EPISODE_ID, builder.build()) }
+  }
+
+  fun notifyNewAnime(
+      count: Int,
+      firstAnimeId: Int,
+      animeTitle: String,
+      artwork: Bitmap? = null,
+  ) {
+    if (!hasPermission() || count <= 0) return
+    val intent =
+        Intent(appContext, MainActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+          putExtra(EXTRA_ANIME_ID, firstAnimeId)
+        }
+    val pending =
+        PendingIntent.getActivity(
+            appContext,
+            NEW_ANIME_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    val safeTitle = animeTitle.ifBlank { appContext.getString(R.string.app_name) }
+    val title =
+        if (count == 1) appContext.getString(R.string.notif_new_anime_single_title, safeTitle)
+        else appContext.getString(R.string.notif_new_anime_multi_title, count)
+    val text =
+        if (count == 1) appContext.getString(R.string.notif_new_anime_single_body)
+        else appContext.getString(R.string.notif_new_anime_multi_body, safeTitle, count - 1)
+    val builder =
+        NotificationCompat.Builder(appContext, CHANNEL_EPISODES)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+    if (artwork != null && !artwork.isRecycled) {
+      builder
+          .setLargeIcon(artwork)
+          .setStyle(
+              NotificationCompat.BigPictureStyle()
+                  .bigPicture(artwork)
+                  .bigLargeIcon(null as Bitmap?)
+                  .setBigContentTitle(title)
+                  .setSummaryText(text)
+          )
+    } else {
+      builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+    }
+    runCatching { NotificationManagerCompat.from(appContext).notify(NEW_ANIME_ID, builder.build()) }
   }
 }

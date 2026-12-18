@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.DownloadRecord
 import com.example.model.DownloadStatus
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +37,7 @@ data class DownloadEntity(
     val filePath: String,
     val sourceUrl: String,
     val sizeBytes: Long,
+    val totalBytes: Long = 0L,
     val status: String,
     val progress: Int,
     val errorMessage: String,
@@ -54,6 +57,7 @@ data class DownloadEntity(
           filePath = filePath,
           sourceUrl = sourceUrl,
           sizeBytes = sizeBytes,
+          totalBytes = totalBytes,
           status = runCatching { DownloadStatus.valueOf(status) }.getOrDefault(DownloadStatus.ERROR),
           progress = progress,
           errorMessage = errorMessage,
@@ -75,6 +79,7 @@ fun DownloadRecord.toEntity(): DownloadEntity =
         filePath = filePath,
         sourceUrl = sourceUrl,
         sizeBytes = sizeBytes,
+        totalBytes = totalBytes,
         status = status.name,
         progress = progress,
         errorMessage = errorMessage,
@@ -119,16 +124,28 @@ interface DownloadDao {
   @Query("UPDATE downloads SET status = :status, progress = :progress, errorMessage = :error WHERE episodeId = :episodeId")
   suspend fun updateState(episodeId: Int, status: String, progress: Int, error: String)
 
-  @Query("UPDATE downloads SET progress = :progress, sizeBytes = :downloadedBytes WHERE episodeId = :episodeId")
-  suspend fun updateProgress(episodeId: Int, progress: Int, downloadedBytes: Long)
+  @Query("UPDATE downloads SET progress = :progress, sizeBytes = :downloadedBytes, totalBytes = :totalBytes WHERE episodeId = :episodeId")
+  suspend fun updateProgress(episodeId: Int, progress: Int, downloadedBytes: Long, totalBytes: Long)
 
-  @Query("UPDATE downloads SET status = 'DONE', progress = 100, sizeBytes = :sizeBytes, errorMessage = '' WHERE episodeId = :episodeId")
+  @Query("UPDATE downloads SET status = 'PAUSED', progress = :progress, sizeBytes = :downloadedBytes, totalBytes = :totalBytes, errorMessage = '' WHERE episodeId = :episodeId")
+  suspend fun markPaused(episodeId: Int, progress: Int, downloadedBytes: Long, totalBytes: Long)
+
+  @Query("UPDATE downloads SET status = 'PAUSED', errorMessage = '' WHERE episodeId = :episodeId AND status IN ('QUEUED', 'DOWNLOADING')")
+  suspend fun pauseIfActive(episodeId: Int)
+
+  @Query("UPDATE downloads SET status = 'QUEUED', errorMessage = '' WHERE episodeId = :episodeId AND status = 'PAUSED'")
+  suspend fun resumePaused(episodeId: Int)
+
+  @Query("UPDATE downloads SET status = 'QUEUED', errorMessage = '' WHERE episodeId = :episodeId")
+  suspend fun requeueKeepingProgress(episodeId: Int)
+
+  @Query("UPDATE downloads SET status = 'DONE', progress = 100, sizeBytes = :sizeBytes, totalBytes = :sizeBytes, errorMessage = '' WHERE episodeId = :episodeId")
   suspend fun markDone(episodeId: Int, sizeBytes: Long)
 
   @Query("UPDATE downloads SET animePosterLocal = :posterPath, thumbLocal = :thumbPath WHERE episodeId = :episodeId")
   suspend fun updateImages(episodeId: Int, posterPath: String, thumbPath: String)
 
-  @Query("UPDATE downloads SET status = 'QUEUED', progress = 0, errorMessage = '' WHERE status = 'DOWNLOADING'")
+  @Query("UPDATE downloads SET status = 'QUEUED', errorMessage = '' WHERE status = 'DOWNLOADING'")
   suspend fun resetDownloadingToQueued()
 
   @Query("DELETE FROM downloads WHERE episodeId = :episodeId")
@@ -138,14 +155,23 @@ interface DownloadDao {
   suspend fun deleteAll()
 }
 
-@Database(entities = [ApiCacheEntity::class, DownloadEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ApiCacheEntity::class, DownloadEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
   abstract fun apiCacheDao(): ApiCacheDao
   abstract fun downloadDao(): DownloadDao
 
   companion object {
+    private val MIGRATION_1_2 =
+        object : Migration(1, 2) {
+          override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE downloads ADD COLUMN totalBytes INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE downloads SET totalBytes = sizeBytes WHERE status = 'DONE'")
+          }
+        }
+
     fun build(context: Context): AppDatabase =
         Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "sharafat_anime_local.db")
+            .addMigrations(MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
   }

@@ -12,6 +12,7 @@ import com.example.data.network.HostBlockedException
 import com.example.model.AnimeCard
 import com.example.model.ContinueItem
 import com.example.model.DownloadRecord
+import com.example.model.DownloadStatus
 import com.example.model.LatestItem
 import com.example.model.NetworkState
 import com.example.model.SiteConfig
@@ -27,6 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -103,7 +107,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private val _resumedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
   val resumedEvents: SharedFlow<Unit> = _resumedEvents.asSharedFlow()
 
-  val requestNotifPermission: SharedFlow<Unit> = dl.requestNotifPermission
+  private val _requestNotifPermission = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+  val requestNotifPermission: SharedFlow<Unit> = _requestNotifPermission.asSharedFlow()
 
   val initialOffline: Boolean = !container.connectivity.currentState().isOnline
   private var wasOnline = !initialOffline
@@ -111,6 +116,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private var lastResumeRefreshMs = System.currentTimeMillis()
   private var launchAdShown = false
   private var adSeq = 0L
+  private var adUnlockedWatchEpisodeId: Int? = null
 
   init {
     // Mount launch ad immediately behind the splash overlay so anime cards never flash before it.
@@ -142,6 +148,21 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     viewModelScope.launch {
       dl.events.collect { msg -> _messages.tryEmit(msg) }
+    }
+
+    viewModelScope.launch {
+      dl.requestNotifPermission.collect { _requestNotifPermission.tryEmit(Unit) }
+    }
+
+    viewModelScope.launch {
+      combine(showSplash, activeAd) { splash, ad -> !splash && ad == null }
+          .distinctUntilChanged()
+          .first { it }
+      if (!prefs.wasNotificationAsked() && !container.notifications.hasPermission()) {
+        delay(600L)
+        prefs.markNotificationAsked()
+        _requestNotifPermission.tryEmit(Unit)
+      }
     }
 
     viewModelScope.launch {
@@ -197,6 +218,19 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     }
   }
 
+  fun onAppBackgrounded() {
+    // Keep the current watch-session unlock if the user tapped the active ad to view it in Chrome.
+    if (_activeAd.value == null) {
+      adUnlockedWatchEpisodeId = null
+    }
+  }
+
+  fun clearWatchAdUnlock(episodeId: Int? = null) {
+    if (episodeId == null || adUnlockedWatchEpisodeId == episodeId) {
+      adUnlockedWatchEpisodeId = null
+    }
+  }
+
   fun refreshAppConfig() {
     if (setupRequired) return
     viewModelScope.launch {
@@ -246,22 +280,13 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private suspend fun checkNewEpisodes(notify: Boolean) {
     lastLatestCheckMs = System.currentTimeMillis()
     runCatching {
-      val since = prefs.getLastSeenTime()
-      val data = repo.getLatest(since)
-      if (data.now.isNotBlank()) {
-        prefs.setLastSeenTime(data.now)
-      }
-      // Only show banner when we actually had a prior baseline timestamp.
-      if (!since.isNullOrBlank() && data.items.isNotEmpty()) {
-        val first = data.items.first()
-        _newEpisodes.value = NewEpisodesBannerState(count = data.items.size, firstItem = first)
-        if (notify) {
-          container.notifications.notifyNewEpisodes(
-              count = data.items.size,
-              firstEpisodeId = first.episodeId,
-              firstTitle = "${first.title} Ep ${first.number}",
-          )
-        }
+      val result = container.releaseChecker.checkAndNotify(notify = notify)
+      if (result.newEpisodes.isNotEmpty()) {
+        _newEpisodes.value =
+            NewEpisodesBannerState(
+                count = result.newEpisodes.size,
+                firstItem = result.newEpisodes.first(),
+            )
       }
     }
   }
@@ -344,6 +369,47 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     }
   }
 
+  fun requestEpisodeDownload(req: DownloadEnqueueRequest, fromWatchScreen: Boolean = false) {
+    if (req.downloadUrl.isBlank()) {
+      enqueueDownload(req)
+      return
+    }
+    val existing = downloadsByEpisode.value[req.episodeId]
+    when (existing?.status) {
+      DownloadStatus.DONE,
+      DownloadStatus.DOWNLOADING,
+      DownloadStatus.QUEUED -> return
+      DownloadStatus.PAUSED -> {
+        dl.resumeDownload(req.episodeId)
+        return
+      }
+      else -> Unit
+    }
+    val unlocked = fromWatchScreen && adUnlockedWatchEpisodeId == req.episodeId
+    if (unlocked || setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+      enqueueDownload(req)
+    } else {
+      showEpisodeAdThen(forWatchEpisodeId = null) { enqueueDownload(req) }
+    }
+  }
+
+  fun requestSeasonDownload(requests: List<DownloadEnqueueRequest>) {
+    val map = downloadsByEpisode.value
+    val hasNew =
+        requests.any { req ->
+          req.downloadUrl.isNotBlank() &&
+              map[req.episodeId]?.status !in
+                  setOf(DownloadStatus.DONE, DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.PAUSED)
+        }
+    if (!hasNew || setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+      enqueueSeason(requests)
+    } else {
+      showEpisodeAdThen(forWatchEpisodeId = null) { enqueueSeason(requests) }
+    }
+  }
+
+  fun pauseDownload(episodeId: Int) = dl.pauseDownload(episodeId)
+  fun resumeDownload(episodeId: Int) = dl.resumeDownload(episodeId)
   fun cancelDownload(episodeId: Int) = dl.cancelDownload(episodeId)
   fun retryDownload(episodeId: Int) = dl.retryDownload(episodeId)
   fun deleteDownload(episodeId: Int) = dl.deleteDownload(episodeId)
@@ -364,15 +430,25 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     _messages.tryEmit(msg)
   }
 
-  fun showEpisodeAdThen(onContinue: () -> Unit) {
+  fun showEpisodeAdThen(forWatchEpisodeId: Int? = null, onContinue: () -> Unit) {
     if (setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+      if (forWatchEpisodeId != null) adUnlockedWatchEpisodeId = null
       onContinue()
       return
+    }
+    if (forWatchEpisodeId != null) {
+      adUnlockedWatchEpisodeId = null
+    }
+    val wrappedContinue: () -> Unit = {
+      if (forWatchEpisodeId != null) {
+        adUnlockedWatchEpisodeId = forWatchEpisodeId
+      }
+      onContinue()
     }
     val current = _activeAd.value
     if (current != null) {
       if (current.onComplete == null) {
-        _activeAd.value = current.copy(onComplete = onContinue)
+        _activeAd.value = current.copy(onComplete = wrappedContinue)
       }
       return
     }
@@ -381,7 +457,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             id = ++adSeq,
             url = AppConfig.AD_SMARTLINK_URL,
             countdownSeconds = AppConfig.AD_EPISODE_SECONDS,
-            onComplete = onContinue,
+            onComplete = wrappedContinue,
         )
   }
 

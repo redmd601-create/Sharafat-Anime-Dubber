@@ -9,6 +9,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.size.Precision
 import com.example.data.AnimeRepository
+import com.example.data.NewReleaseChecker
 import com.example.data.NotificationHelper
 import com.example.data.download.EpisodeDownloadManager
 import com.example.data.local.AppDatabase
@@ -48,6 +49,7 @@ class AppContainer private constructor(context: Context) {
 
   private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   val imageLoader: ImageLoader = buildImageLoader()
+  val releaseChecker = NewReleaseChecker(appContext, repository, preferences, notifications, imageLoader)
 
   init {
     Coil.setImageLoader(imageLoader)

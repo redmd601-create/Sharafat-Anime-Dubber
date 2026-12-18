@@ -92,6 +92,8 @@ fun WatchScreen(
     onReportProgress: (ContinueItem) -> Unit,
     onReportView: (Int) -> Unit,
     onDownloadEpisode: (DownloadEnqueueRequest) -> Unit,
+    onPauseDownload: (Int) -> Unit,
+    onResumeDownload: (Int) -> Unit,
     onCancelDownload: (Int) -> Unit,
     onRetryDownload: (Int) -> Unit,
     onDeleteDownload: (Int) -> Unit,
@@ -281,8 +283,8 @@ fun WatchScreen(
           Text(
               text = anime.title,
               style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.clickable(enabled = isOnline) { onOpenAnime(anime.id) },
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("watch_anime_title"),
           )
         }
 
@@ -297,16 +299,23 @@ fun WatchScreen(
                 record = dlRecord,
                 hasDownloadLink = ep.dl.isNotBlank() && isOnline,
                 onDownload = { onDownloadEpisode(makeDownloadRequest()) },
+                onPause = { onPauseDownload(ep.id) },
+                onResume = { onResumeDownload(ep.id) },
+                canResume = isOnline,
                 onCancel = { onCancelDownload(ep.id) },
                 onRetry = { onRetryDownload(ep.id) },
                 onPlayOffline = {},
                 onDelete = { onDeleteDownload(ep.id) },
+                itemLabel = "${anime.title} • Ep ${ep.number}",
             )
             Text(
                 text =
                     when (dlRecord?.status) {
                       DownloadStatus.DONE -> stringResource(R.string.action_downloaded)
                       DownloadStatus.DOWNLOADING -> "${dlRecord.progress}%"
+                      DownloadStatus.PAUSED ->
+                          if (dlRecord.progress > 0) "${stringResource(R.string.action_paused)} ${dlRecord.progress}%"
+                          else stringResource(R.string.action_paused)
                       DownloadStatus.QUEUED -> stringResource(R.string.action_queued)
                       DownloadStatus.ERROR -> stringResource(R.string.action_retry)
                       null -> stringResource(R.string.action_download)
