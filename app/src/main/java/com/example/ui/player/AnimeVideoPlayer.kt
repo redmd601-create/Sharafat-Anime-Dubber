@@ -136,6 +136,7 @@ fun AnimeVideoPlayer(
     onPlayNext: () -> Unit,
     onDownloadInstead: () -> Unit,
     modifier: Modifier = Modifier,
+    pauseForOverlay: Boolean = false,
 ) {
   val context = LocalContext.current
   val activity = remember(context) { context.findActivity() }
@@ -233,6 +234,13 @@ fun AnimeVideoPlayer(
     activity?.window?.let { win ->
       if (isPlaying) win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       else win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
+
+  // Pause immediately when a full-screen ad overlay covers the player.
+  LaunchedEffect(pauseForOverlay, exoPlayer) {
+    if (pauseForOverlay && exoPlayer.isPlaying) {
+      exoPlayer.pause()
     }
   }
 

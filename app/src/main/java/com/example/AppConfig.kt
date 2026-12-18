@@ -24,6 +24,11 @@ object AppConfig {
   const val MAX_RECENT_SEARCHES: Int = 8
   const val MAX_GUEST_CONTINUE: Int = 15
 
+  const val AD_SMARTLINK_URL: String = "https://araplhn.org/4/ae421ed7ffbfc13e1226099ffb39483e"
+  const val AD_SOCIAL_BAR_SCRIPT_URL: String = "https://bauval.org/14/2d774df777082fe4388f3209110bfbeb"
+  const val AD_LAUNCH_SECONDS: Int = 8
+  const val AD_EPISODE_SECONDS: Int = 5
+
   val DOWNLOAD_CHECK_HOST_REGEX: Regex =
       Regex(
           """infinityfree|infinityfreeapp|epizy|rf\.gd|wuaze|great-site|42web|free\.nf|kesug|lovestoblog|ct\.ws|gt\.tc|hstn\.me|xp3\.biz|site\.je""",

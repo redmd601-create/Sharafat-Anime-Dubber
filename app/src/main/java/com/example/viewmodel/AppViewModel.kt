@@ -17,6 +17,7 @@ import com.example.model.NetworkState
 import com.example.model.SiteConfig
 import com.example.model.UpdateInfo
 import com.example.model.UserProfile
+import com.example.ui.ads.InterstitialAdRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private val _showSplash = MutableStateFlow(true)
   val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
 
+  private val _activeAd = MutableStateFlow<InterstitialAdRequest?>(null)
+  val activeAd: StateFlow<InterstitialAdRequest?> = _activeAd.asStateFlow()
+
   private val _hostBlocked = MutableStateFlow(false)
   val hostBlocked: StateFlow<Boolean> = _hostBlocked.asStateFlow()
 
@@ -101,8 +105,21 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   val initialOffline: Boolean = !container.connectivity.currentState().isOnline
   private var wasOnline = !initialOffline
   private var lastLatestCheckMs = 0L
+  private var launchAdShown = false
+  private var adSeq = 0L
 
   init {
+    // Mount launch ad immediately behind the splash overlay so anime cards never flash before it.
+    if (!setupRequired && !initialOffline && AppConfig.AD_SMARTLINK_URL.isNotBlank() && !launchAdShown) {
+      launchAdShown = true
+      _activeAd.value =
+          InterstitialAdRequest(
+              id = ++adSeq,
+              url = AppConfig.AD_SMARTLINK_URL,
+              countdownSeconds = AppConfig.AD_LAUNCH_SECONDS,
+          )
+    }
+
     viewModelScope.launch {
       prefs.warmUp()
       val cachedConfig = prefs.getSiteConfig()
@@ -333,5 +350,32 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
   fun emitMessage(msg: String) {
     _messages.tryEmit(msg)
+  }
+
+  fun showEpisodeAdThen(onContinue: () -> Unit) {
+    if (setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+      onContinue()
+      return
+    }
+    val current = _activeAd.value
+    if (current != null) {
+      if (current.onComplete == null) {
+        _activeAd.value = current.copy(onComplete = onContinue)
+      }
+      return
+    }
+    _activeAd.value =
+        InterstitialAdRequest(
+            id = ++adSeq,
+            url = AppConfig.AD_SMARTLINK_URL,
+            countdownSeconds = AppConfig.AD_EPISODE_SECONDS,
+            onComplete = onContinue,
+        )
+  }
+
+  fun dismissActiveAd() {
+    val current = _activeAd.value ?: return
+    _activeAd.value = null
+    current.onComplete?.invoke()
   }
 }

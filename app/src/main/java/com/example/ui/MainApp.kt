@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,6 +99,8 @@ import com.example.R
 import com.example.model.DownloadStatus
 import com.example.model.ExploreFilter
 import com.example.model.SiteConfig
+import com.example.ui.ads.SmartlinkAdOverlay
+import com.example.ui.ads.SocialBarAdHost
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.HostBlockedScreen
 import com.example.ui.components.ImageSizePreset
@@ -237,6 +240,13 @@ fun MainApp(
       }
     }
 
+    fun openEpisodeWithAd(episodeId: Int) {
+      playerFullscreen = false
+      appViewModel.showEpisodeAdThen {
+        navController.navigate(Routes.watch(episodeId))
+      }
+    }
+
     fun openExploreWith(filter: ExploreFilter) {
       pendingExploreFilter = filter
       exploreVm.applyFilter(filter, force = false)
@@ -279,7 +289,7 @@ fun MainApp(
     LaunchedEffect(Unit) {
       deepLinks.collect { target ->
         when (target) {
-          is DeepLinkTarget.Episode -> navController.navigate(Routes.watch(target.id))
+          is DeepLinkTarget.Episode -> openEpisodeWithAd(target.id)
           DeepLinkTarget.Downloads -> navigateToTab(Routes.DOWNLOADS)
         }
       }
@@ -347,21 +357,28 @@ fun MainApp(
                       homeVm = homeVm,
                       currentRoute = currentRoute,
                       onSearchClick = { navController.navigate(Routes.SEARCH) { launchSingleTop = true } },
-                      onOpenEpisode = { epId -> navController.navigate(Routes.watch(epId)) },
+                      onOpenEpisode = ::openEpisodeWithAd,
                   )
                 }
               },
               bottomBar = {
-                if (showBottomBar) {
-                  MainBottomBar(
+                Column {
+                  SocialBarAdHost(
                       appViewModel = appViewModel,
-                      currentRoute = currentRoute,
-                      onSelectTab = ::navigateToTab,
+                      isFullscreen = playerFullscreen,
+                      includeNavBarPadding = !showBottomBar,
                   )
+                  if (showBottomBar) {
+                    MainBottomBar(
+                        appViewModel = appViewModel,
+                        currentRoute = currentRoute,
+                        onSelectTab = ::navigateToTab,
+                    )
+                  }
                 }
               },
           ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
               if (useRail) {
                 MainNavRail(
                     appViewModel = appViewModel,
@@ -418,7 +435,7 @@ fun MainApp(
                       },
                       onDismissNotice = { appViewModel.dismissNotice() },
                       onOpenAnime = { id -> navController.navigate(Routes.anime(id)) },
-                      onOpenEpisode = { id -> navController.navigate(Routes.watch(id)) },
+                      onOpenEpisode = ::openEpisodeWithAd,
                       onOpenExternalLink = ::openExternalUrl,
                       onOpenExplore = ::openExploreWith,
                       onOpenDownloads = { navigateToTab(Routes.DOWNLOADS) },
@@ -454,7 +471,7 @@ fun MainApp(
                       isOnline = networkState.isOnline,
                       isWifi = networkState.isWifi,
                       wifiOnly = wifiOnly,
-                      onPlayEpisode = { epId -> navController.navigate(Routes.watch(epId)) },
+                      onPlayEpisode = ::openEpisodeWithAd,
                       onCancelDownload = { appViewModel.cancelDownload(it) },
                       onRetryDownload = { appViewModel.retryDownload(it) },
                       onDeleteDownload = { appViewModel.deleteDownload(it) },
@@ -561,7 +578,7 @@ fun MainApp(
                       onBack = ::safePopBack,
                       onRetry = { detailVm.load(true) },
                       onSelectSeason = { detailVm.selectSeason(it) },
-                      onWatchEpisode = { epId -> navController.navigate(Routes.watch(epId)) },
+                      onWatchEpisode = ::openEpisodeWithAd,
                       onToggleSave = { appViewModel.toggleSave(animeId, isSaved) },
                       onShare = { title -> shareText(title, AppConfig.shareAnimeUrl(animeId, appViewModel.siteConfig.value.shareBase)) },
                       onDownloadEpisode = { appViewModel.enqueueDownload(it) },
@@ -596,6 +613,9 @@ fun MainApp(
                           .collectAsStateWithLifecycle(initialValue = appViewModel.networkState.value.isOnline)
                   val savedIds by appViewModel.savedIds.collectAsStateWithLifecycle()
                   val downloadsByEpisode by appViewModel.downloadsByEpisode.collectAsStateWithLifecycle()
+                  val isAdShowing by
+                      remember(appViewModel) { appViewModel.activeAd.map { it != null }.distinctUntilChanged() }
+                          .collectAsStateWithLifecycle(initialValue = appViewModel.activeAd.value != null)
                   LaunchedEffect(watchState.hostBlocked) {
                     if (watchState.hostBlocked) appViewModel.markHostBlocked(true)
                   }
@@ -605,6 +625,7 @@ fun MainApp(
                       isFullscreen = playerFullscreen,
                       savedIds = savedIds,
                       downloadsByEpisode = downloadsByEpisode,
+                      pauseForOverlay = isAdShowing,
                       onFullscreenChange = { playerFullscreen = it },
                       onBack = {
                         playerFullscreen = false
@@ -614,7 +635,10 @@ fun MainApp(
                         val curId = watchState.data?.episode?.id ?: episodeId
                         watchVm.loadEpisode(curId, forceRefresh = true)
                       },
-                      onSelectEpisode = { newId -> watchVm.loadEpisode(newId) },
+                      onSelectEpisode = { newId ->
+                        playerFullscreen = false
+                        appViewModel.showEpisodeAdThen { watchVm.loadEpisode(newId) }
+                      },
                       onSelectSeason = { watchVm.selectSeason(it) },
                       onToggleSave = { animeId, currentlySaved ->
                         appViewModel.toggleSave(animeId, currentlySaved) { next -> watchVm.setSaved(next) }
@@ -843,48 +867,60 @@ private fun GlobalOverlayHost(
 ) {
   val pendingUpdate by appViewModel.pendingUpdate.collectAsStateWithLifecycle()
   val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
+  val activeAd by appViewModel.activeAd.collectAsStateWithLifecycle()
   val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
 
-  // App update dialog (dismissible for 24 h).
-  pendingUpdate?.let { update ->
-    AlertDialog(
-        onDismissRequest = { appViewModel.dismissUpdateFor24h() },
-        title = { Text(stringResource(R.string.update_title)) },
-        text = {
-          Column {
-            Text(
-                text = stringResource(R.string.update_version_label, update.version),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (update.note.isNotBlank()) {
+  // App update dialog (shown only after splash and any interstitial ad have closed).
+  if (!showSplash && activeAd == null) {
+    pendingUpdate?.let { update ->
+      AlertDialog(
+          onDismissRequest = { appViewModel.dismissUpdateFor24h() },
+          title = { Text(stringResource(R.string.update_title)) },
+          text = {
+            Column {
               Text(
-                  text = update.note,
-                  style = MaterialTheme.typography.bodyMedium,
-                  modifier = Modifier.padding(top = 8.dp),
+                  text = stringResource(R.string.update_version_label, update.version),
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
               )
-            }
-          }
-        },
-        confirmButton = {
-          TextButton(
-              onClick = {
-                appViewModel.dismissUpdateFor24h()
-                onOpenExternalUrl(update.apkUrl)
+              if (update.note.isNotBlank()) {
+                Text(
+                    text = update.note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
               }
-          ) {
-            Text(stringResource(R.string.action_update))
-          }
-        },
-        dismissButton = {
-          TextButton(onClick = { appViewModel.dismissUpdateFor24h() }) {
-            Text(stringResource(R.string.action_later))
-          }
-        },
+            }
+          },
+          confirmButton = {
+            TextButton(
+                onClick = {
+                  appViewModel.dismissUpdateFor24h()
+                  onOpenExternalUrl(update.apkUrl)
+                }
+            ) {
+              Text(stringResource(R.string.action_update))
+            }
+          },
+          dismissButton = {
+            TextButton(onClick = { appViewModel.dismissUpdateFor24h() }) {
+              Text(stringResource(R.string.action_later))
+            }
+          },
+      )
+    }
+  }
+
+  // Full-screen in-app ad browser sits beneath SplashOverlay so launch transitions without flashing Home.
+  activeAd?.let { ad ->
+    SmartlinkAdOverlay(
+        ad = ad,
+        splashVisible = showSplash,
+        onDismiss = { appViewModel.dismissActiveAd() },
     )
   }
 
-  // Animated splash overlay fading out into the app.
+  // Animated splash overlay fading out into the app (or launch ad).
   SplashOverlay(visible = showSplash, config = siteConfig)
 }
 

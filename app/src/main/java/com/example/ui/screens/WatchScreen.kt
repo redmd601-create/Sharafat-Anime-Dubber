@@ -97,6 +97,7 @@ fun WatchScreen(
     onDeleteDownload: (Int) -> Unit,
     onOpenAnime: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    pauseForOverlay: Boolean = false,
 ) {
   BackHandler(enabled = isFullscreen) {
     onFullscreenChange(false)
@@ -252,6 +253,7 @@ fun WatchScreen(
         onReportView = { onReportView(ep.id) },
         onPlayNext = { effectiveNextId?.let(onSelectEpisode) },
         onDownloadInstead = { onDownloadEpisode(makeDownloadRequest()) },
+        pauseForOverlay = pauseForOverlay,
         modifier =
             if (isFullscreen) Modifier.fillMaxSize()
             else Modifier.fillMaxWidth().aspectRatio(16f / 9f),

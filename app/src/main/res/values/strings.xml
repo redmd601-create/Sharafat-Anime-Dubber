@@ -174,4 +174,14 @@
     <string name="notif_download_complete">Download complete</string>
     <string name="notif_download_failed">Download failed</string>
     <string name="notif_new_episodes_title">New episodes available</string>
+
+    <!-- Ads -->
+    <string name="ad_label">Ad</string>
+    <string name="ad_sponsored">Sponsored</string>
+    <string name="ad_skip">Skip</string>
+    <string name="ad_skip_in">Skip in %ds</string>
+    <string name="ad_loading">Loading ad…</string>
+    <string name="ad_load_error">Could not display ad in-app.</string>
+    <string name="ad_open_browser">Open in browser</string>
+    <string name="ad_close">Close ad</string>
 </resources>
