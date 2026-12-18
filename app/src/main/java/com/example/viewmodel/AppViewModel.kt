@@ -1,0 +1,338 @@
+package com.example.viewmodel
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.AppConfig
+import com.example.AppContainer
+import com.example.data.compareSemver
+import com.example.data.download.DownloadEnqueueRequest
+import com.example.data.network.ApiException
+import com.example.data.network.HostBlockedException
+import com.example.model.AnimeCard
+import com.example.model.ContinueItem
+import com.example.model.DownloadRecord
+import com.example.model.LatestItem
+import com.example.model.NetworkState
+import com.example.model.SiteConfig
+import com.example.model.UpdateInfo
+import com.example.model.UserProfile
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@Immutable
+data class NewEpisodesBannerState(
+    val count: Int,
+    val firstItem: LatestItem,
+)
+
+class AppViewModel(private val container: AppContainer) : ViewModel() {
+  private val repo = container.repository
+  private val prefs = container.preferences
+  private val dl = container.downloads
+
+  val setupRequired: Boolean = AppConfig.isSetupRequired()
+
+  val siteConfig: StateFlow<SiteConfig> =
+      repo.siteConfigFlow.stateIn(viewModelScope, SharingStarted.Eagerly, SiteConfig())
+
+  val user: StateFlow<UserProfile?> =
+      repo.userFlow.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+  val networkState: StateFlow<NetworkState> = container.connectivity.state
+
+  val wifiOnly: StateFlow<Boolean> =
+      repo.wifiOnlyFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+  val downloads: StateFlow<List<DownloadRecord>> = dl.downloads
+  val downloadsByEpisode: StateFlow<Map<Int, DownloadRecord>> = dl.downloadsByEpisode
+  val totalStorageBytes: StateFlow<Long> = dl.totalStorageBytes
+
+  private val _showSplash = MutableStateFlow(true)
+  val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
+
+  private val _hostBlocked = MutableStateFlow(false)
+  val hostBlocked: StateFlow<Boolean> = _hostBlocked.asStateFlow()
+
+  private val _noticeDismissed = MutableStateFlow(false)
+  val noticeDismissed: StateFlow<Boolean> = _noticeDismissed.asStateFlow()
+
+  private val _newEpisodes = MutableStateFlow<NewEpisodesBannerState?>(null)
+  val newEpisodes: StateFlow<NewEpisodesBannerState?> = _newEpisodes.asStateFlow()
+
+  private val _pendingUpdate = MutableStateFlow<UpdateInfo?>(null)
+  val pendingUpdate: StateFlow<UpdateInfo?> = _pendingUpdate.asStateFlow()
+
+  private val _continueWatching = MutableStateFlow<List<ContinueItem>>(emptyList())
+  val continueWatching: StateFlow<List<ContinueItem>> = _continueWatching.asStateFlow()
+
+  private val _savedItems = MutableStateFlow<List<AnimeCard>>(emptyList())
+  val savedItems: StateFlow<List<AnimeCard>> = _savedItems.asStateFlow()
+
+  private val _savedLoading = MutableStateFlow(false)
+  val savedLoading: StateFlow<Boolean> = _savedLoading.asStateFlow()
+
+  private val _savedError = MutableStateFlow<String?>(null)
+  val savedError: StateFlow<String?> = _savedError.asStateFlow()
+
+  private val _savedIds = MutableStateFlow<Set<Int>>(emptySet())
+  val savedIds: StateFlow<Set<Int>> = _savedIds.asStateFlow()
+
+  private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+  val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+  private val _openLoginEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+  val openLoginEvents: SharedFlow<Unit> = _openLoginEvents.asSharedFlow()
+
+  private val _reconnectedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+  val reconnectedEvents: SharedFlow<Unit> = _reconnectedEvents.asSharedFlow()
+
+  val requestNotifPermission: SharedFlow<Unit> = dl.requestNotifPermission
+
+  val initialOffline: Boolean = !container.connectivity.currentState().isOnline
+  private var wasOnline = !initialOffline
+  private var lastLatestCheckMs = 0L
+
+  init {
+    viewModelScope.launch {
+      prefs.warmUp()
+      val cachedConfig = prefs.getSiteConfig()
+      checkUpdate(cachedConfig.update)
+      refreshContinueWatching()
+      if (!setupRequired && networkState.value.isOnline) {
+        launch { refreshAppConfig() }
+        launch { checkNewEpisodes(notify = true) }
+        if (!prefs.getToken().isNullOrBlank()) {
+          launch { runCatching { repo.fetchMe() } }
+          launch { refreshSaved() }
+        }
+      }
+      delay(480L)
+      _showSplash.value = false
+    }
+
+    viewModelScope.launch {
+      dl.events.collect { msg -> _messages.tryEmit(msg) }
+    }
+
+    viewModelScope.launch {
+      container.unauthorizedEvents.collect {
+        _savedItems.value = emptyList()
+        _savedIds.value = emptySet()
+        _messages.tryEmit("Session expired. Please log in again.")
+        _openLoginEvents.tryEmit(Unit)
+      }
+    }
+
+    viewModelScope.launch {
+      networkState.collect { state ->
+        if (state.isOnline && !wasOnline && !setupRequired) {
+          _reconnectedEvents.tryEmit(Unit)
+          refreshAppConfig()
+          refreshContinueWatching()
+          if (user.value != null) refreshSaved()
+        }
+        wasOnline = state.isOnline
+      }
+    }
+
+    viewModelScope.launch {
+      user.collectLatest { current ->
+        refreshContinueWatching()
+        if (current != null) {
+          refreshSaved()
+        } else {
+          _savedItems.value = emptyList()
+          _savedIds.value = emptySet()
+          _savedError.value = null
+        }
+      }
+    }
+  }
+
+  fun onAppResumed() {
+    container.connectivity.refresh()
+    if (!setupRequired && networkState.value.isOnline) {
+      val now = System.currentTimeMillis()
+      if (now - lastLatestCheckMs > 120_000L) {
+        viewModelScope.launch { checkNewEpisodes(notify = true) }
+      }
+    }
+  }
+
+  fun refreshAppConfig() {
+    if (setupRequired) return
+    viewModelScope.launch {
+      try {
+        val cfg = repo.fetchAppConfig()
+        _hostBlocked.value = false
+        checkUpdate(cfg.update)
+      } catch (_: HostBlockedException) {
+        _hostBlocked.value = true
+      } catch (_: Exception) {
+        // Keep cached app_config silently.
+      }
+    }
+  }
+
+  fun markHostBlocked(blocked: Boolean) {
+    _hostBlocked.value = blocked
+  }
+
+  fun retryAfterHostBlock() {
+    _hostBlocked.value = false
+    refreshAppConfig()
+    _reconnectedEvents.tryEmit(Unit)
+  }
+
+  fun dismissNotice() {
+    _noticeDismissed.value = true
+  }
+
+  fun dismissNewEpisodes() {
+    _newEpisodes.value = null
+  }
+
+  fun dismissUpdateFor24h() {
+    _pendingUpdate.value = null
+    viewModelScope.launch { prefs.setUpdateDismissedNow() }
+  }
+
+  private suspend fun checkUpdate(update: UpdateInfo?) {
+    if (update == null || update.version.isBlank() || update.apkUrl.isBlank()) return
+    if (compareSemver(update.version, AppConfig.APP_VERSION) <= 0) return
+    val dismissedAt = prefs.getUpdateDismissedAt()
+    if (System.currentTimeMillis() - dismissedAt < AppConfig.UPDATE_DISMISS_MS) return
+    _pendingUpdate.value = update
+  }
+
+  private suspend fun checkNewEpisodes(notify: Boolean) {
+    lastLatestCheckMs = System.currentTimeMillis()
+    runCatching {
+      val since = prefs.getLastSeenTime()
+      val data = repo.getLatest(since)
+      if (data.now.isNotBlank()) {
+        prefs.setLastSeenTime(data.now)
+      }
+      // Only show banner when we actually had a prior baseline timestamp.
+      if (!since.isNullOrBlank() && data.items.isNotEmpty()) {
+        val first = data.items.first()
+        _newEpisodes.value = NewEpisodesBannerState(count = data.items.size, firstItem = first)
+        if (notify) {
+          container.notifications.notifyNewEpisodes(
+              count = data.items.size,
+              firstEpisodeId = first.episodeId,
+              firstTitle = "${first.title} Ep ${first.number}",
+          )
+        }
+      }
+    }
+  }
+
+  fun refreshContinueWatching() {
+    viewModelScope.launch {
+      _continueWatching.value = runCatching { repo.getContinueWatching() }.getOrElse { prefs.getGuestContinue() }
+    }
+  }
+
+  fun recordLocalProgressImmediate(item: ContinueItem) {
+    viewModelScope.launch {
+      repo.reportProgress(item)
+      val current = _continueWatching.value
+      _continueWatching.value = (listOf(item) + current.filterNot { it.animeId == item.animeId })
+          .take(AppConfig.MAX_GUEST_CONTINUE)
+    }
+  }
+
+  fun refreshSaved() {
+    if (user.value == null) return
+    viewModelScope.launch {
+      _savedLoading.value = true
+      _savedError.value = null
+      try {
+        val data = repo.getSaved()
+        if (!data.auth) {
+          repo.logout()
+          _openLoginEvents.tryEmit(Unit)
+        } else {
+          _savedItems.value = data.items
+          _savedIds.value = data.items.map { it.id }.toSet()
+        }
+      } catch (_: HostBlockedException) {
+        _hostBlocked.value = true
+      } catch (e: ApiException) {
+        if (e.httpStatus != 401) _savedError.value = e.message
+      } catch (e: Exception) {
+        _savedError.value = e.message ?: "Could not load saved anime"
+      } finally {
+        _savedLoading.value = false
+      }
+    }
+  }
+
+  fun toggleSave(animeId: Int, currentlySaved: Boolean, onResult: ((Boolean) -> Unit)? = null) {
+    if (user.value == null) {
+      _messages.tryEmit("Sign in to save anime to your list.")
+      _openLoginEvents.tryEmit(Unit)
+      onResult?.invoke(false)
+      return
+    }
+    val next = !currentlySaved
+    viewModelScope.launch {
+      try {
+        repo.toggleSave(animeId, next)
+        _savedIds.value = if (next) _savedIds.value + animeId else _savedIds.value - animeId
+        _messages.tryEmit(if (next) "Added to Saved" else "Removed from Saved")
+        onResult?.invoke(next)
+        refreshSaved()
+      } catch (_: HostBlockedException) {
+        _hostBlocked.value = true
+      } catch (e: Exception) {
+        _messages.tryEmit(e.message ?: "Could not update saved status")
+      }
+    }
+  }
+
+  fun enqueueDownload(req: DownloadEnqueueRequest) {
+    viewModelScope.launch { dl.enqueueEpisode(req) }
+  }
+
+  fun enqueueSeason(requests: List<DownloadEnqueueRequest>) {
+    viewModelScope.launch {
+      val added = dl.enqueueSeason(requests)
+      val msg =
+          if (added > 0) "Queued $added episode${if (added == 1) "" else "s"} for download"
+          else "All episodes in this season are already downloaded or queued."
+      _messages.tryEmit(msg)
+    }
+  }
+
+  fun cancelDownload(episodeId: Int) = dl.cancelDownload(episodeId)
+  fun retryDownload(episodeId: Int) = dl.retryDownload(episodeId)
+  fun deleteDownload(episodeId: Int) = dl.deleteDownload(episodeId)
+  fun deleteAllDownloads() = dl.deleteAllDownloads()
+
+  fun setWifiOnly(enabled: Boolean) {
+    viewModelScope.launch { prefs.setWifiOnly(enabled) }
+  }
+
+  fun clearCache() {
+    viewModelScope.launch {
+      repo.clearAllCache()
+      _messages.tryEmit("Cache cleared")
+    }
+  }
+
+  fun emitMessage(msg: String) {
+    _messages.tryEmit(msg)
+  }
+}

@@ -1,0 +1,177 @@
+<resources>
+    <string name="app_name">Sharafat Anime</string>
+    <string name="default_site_name">Sharafat Anime Dubber</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_account">Account</string>
+
+    <!-- Common -->
+    <string name="action_search">Search</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_see_all">See all</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_save">Save</string>
+    <string name="action_saved">Saved</string>
+    <string name="action_share">Share</string>
+    <string name="action_watch">Watch</string>
+    <string name="action_download">Download</string>
+    <string name="action_downloaded">Downloaded</string>
+    <string name="action_queued">Queued</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_later">Later</string>
+    <string name="action_update">Update</string>
+    <string name="action_play_now">Play now</string>
+    <string name="action_play_offline">Play offline</string>
+
+    <!-- Banners & Errors -->
+    <string name="banner_offline_cached">Offline — showing saved data</string>
+    <string name="banner_offline_only">You are offline</string>
+    <string name="banner_new_episodes">%d new episodes</string>
+    <string name="banner_new_episode_single">1 new episode</string>
+    <string name="error_host_blocked">The server is blocking the app (browser check). Ask the site owner to host the API on a server without a browser check.</string>
+    <string name="error_setup_required">Setup required: set BASE_URL in AppConfig.kt</string>
+    <string name="error_network_title">Connection issue</string>
+    <string name="error_network_hint">Check your internet connection or switch to Downloads to watch saved episodes.</string>
+    <string name="error_open_downloads">Open Downloads</string>
+    <string name="toast_press_back_again">Press back again to exit</string>
+
+    <!-- Home -->
+    <string name="home_continue_watching">Continue Watching</string>
+    <string name="home_top_trending">Top Trending</string>
+    <string name="home_browse_genres">Genres</string>
+    <string name="home_empty_title">Nothing here yet</string>
+    <string name="home_empty_desc">Pull down to refresh once anime is added in the admin panel.</string>
+
+    <!-- Explore -->
+    <string name="explore_all">All</string>
+    <string name="explore_type">Type</string>
+    <string name="explore_sort">Sort</string>
+    <string name="explore_all_types">All types</string>
+    <string name="explore_sort_new">Newest</string>
+    <string name="explore_sort_top">Top rated</string>
+    <string name="explore_sort_views">Most viewed</string>
+    <string name="explore_sort_az">A–Z</string>
+    <string name="explore_empty_title">No matches found</string>
+    <string name="explore_empty_desc">Try adjusting your category, genre, or type filters.</string>
+
+    <!-- Search -->
+    <string name="search_placeholder">Search anime titles…</string>
+    <string name="search_recent">Recent searches</string>
+    <string name="search_empty_title">No results</string>
+    <string name="search_empty_desc">Try a different title or explore by genre below.</string>
+
+    <!-- Detail -->
+    <string name="detail_continue_ep">Continue Ep %d</string>
+    <string name="detail_download_season">Download season</string>
+    <string name="detail_season_n">Season %d</string>
+    <string name="detail_episode_n">Episode %d</string>
+    <string name="detail_ep_short">EP %d</string>
+    <string name="detail_episodes">Episodes</string>
+    <string name="detail_more_like_this">More like this</string>
+    <string name="detail_show_more">Show more</string>
+    <string name="detail_show_less">Show less</string>
+    <string name="detail_dub_by">Dubbed by</string>
+    <string name="detail_language">Language</string>
+    <string name="detail_studio">Studio</string>
+    <string name="detail_type">Type</string>
+    <string name="detail_status">Status</string>
+    <string name="detail_year">Year</string>
+    <string name="detail_views">Views</string>
+    <string name="detail_no_episodes">No episodes available for this season yet.</string>
+    <string name="detail_login_to_save">Sign in to save anime to your list.</string>
+
+    <!-- Player -->
+    <string name="player_next_episode">Next episode</string>
+    <string name="player_next_in">Next episode in %d s</string>
+    <string name="player_download_instead">Download instead</string>
+    <string name="player_error_title">Playback failed</string>
+    <string name="player_error_desc">The video stream could not be loaded.</string>
+    <string name="player_offline_unavailable">Download required for offline playback.</string>
+    <string name="player_speed">Playback speed</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_rewind_10">Rewind 10 seconds</string>
+    <string name="player_forward_10">Forward 10 seconds</string>
+    <string name="player_fullscreen">Fullscreen</string>
+    <string name="player_exit_fullscreen">Exit fullscreen</string>
+
+    <!-- Downloads -->
+    <string name="downloads_title">Downloads</string>
+    <string name="downloads_storage_used">Storage used</string>
+    <string name="downloads_delete_all">Delete all</string>
+    <string name="downloads_delete_all_confirm">Remove all downloaded episodes from this device?</string>
+    <string name="downloads_empty_title">No downloads yet</string>
+    <string name="downloads_empty_desc">Downloaded episodes stay inside the app and play anytime without internet.</string>
+    <string name="downloads_wifi_waiting">Waiting for Wi-Fi</string>
+    <string name="downloads_wifi_only_notice">Queued — waiting for Wi-Fi (change in Settings).</string>
+    <string name="downloads_queued_season">Queued %d episodes for download</string>
+    <string name="downloads_nothing_to_queue">All episodes in this season are already downloaded or queued.</string>
+    <string name="downloads_no_link">No download link available for this episode.</string>
+    <string name="downloads_private_hint">Saved privately inside the app</string>
+
+    <!-- Saved -->
+    <string name="saved_title">Saved</string>
+    <string name="saved_guest_title">Your watchlist awaits</string>
+    <string name="saved_guest_desc">Sign in to bookmark anime and sync your progress across devices.</string>
+    <string name="saved_sign_in">Sign in</string>
+    <string name="saved_empty_title">Your list is empty</string>
+    <string name="saved_empty_desc">Tap Save on any anime to keep track of it here.</string>
+
+    <!-- Account -->
+    <string name="account_login">Log in</string>
+    <string name="account_signup">Sign up</string>
+    <string name="account_name">Name</string>
+    <string name="account_email">Email</string>
+    <string name="account_password">Password</string>
+    <string name="account_old_password">Current password</string>
+    <string name="account_new_password">New password</string>
+    <string name="account_show_password">Show password</string>
+    <string name="account_hide_password">Hide password</string>
+    <string name="account_admin_panel">Admin panel</string>
+    <string name="account_my_list">My List</string>
+    <string name="account_change_name">Change name</string>
+    <string name="account_change_password">Change password</string>
+    <string name="account_share_app">Share the app</string>
+    <string name="account_logout">Log out</string>
+    <string name="account_guest_subtitle">Browse and download as a guest, or sign in to sync saved anime and watch history.</string>
+    <string name="account_session_expired">Session expired. Please log in again.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_wifi_only">Download over Wi-Fi only</string>
+    <string name="settings_wifi_only_desc">Pause automatic queue on mobile data</string>
+    <string name="settings_storage">Download storage</string>
+    <string name="settings_delete_all_downloads">Delete all downloads</string>
+    <string name="settings_clear_cache">Clear cache</string>
+    <string name="settings_clear_cache_desc">Remove saved pages and image cache</string>
+    <string name="settings_cache_cleared">Cache cleared</string>
+    <string name="settings_version">App version</string>
+    <string name="settings_version_hint">Long-press for diagnostics</string>
+
+    <!-- Diagnostics -->
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_run">Run ping test</string>
+    <string name="diagnostics_base_url">Base URL</string>
+    <string name="diagnostics_check_status">Browser check</string>
+    <string name="diagnostics_ping_result">Ping result</string>
+    <string name="diagnostics_latency">Latency</string>
+
+    <!-- Update Dialog -->
+    <string name="update_title">Update available</string>
+    <string name="update_version_label">Version %s is ready</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_downloads">Downloads</string>
+    <string name="notif_channel_episodes">New Episodes</string>
+    <string name="notif_download_complete">Download complete</string>
+    <string name="notif_download_failed">Download failed</string>
+    <string name="notif_new_episodes_title">New episodes available</string>
+</resources>

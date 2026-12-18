@@ -1,0 +1,6 @@
+{
+  "name": "Sharafat Anime",
+  "description": "Fast dark-neon Android anime streaming and offline download client connected to your existing anime website JSON API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
