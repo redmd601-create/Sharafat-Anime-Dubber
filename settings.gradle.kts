@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Sharafat Anime"
+rootProject.name = "Sharafat Anime Dubber"
 
 include(":app")

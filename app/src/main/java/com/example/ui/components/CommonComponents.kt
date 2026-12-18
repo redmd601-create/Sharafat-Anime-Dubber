@@ -332,11 +332,29 @@ fun AnimePosterCard(
               color = MaterialTheme.colorScheme.onPrimary,
           )
         }
+      } else if (item.eps == 0) {
+        Box(
+            modifier =
+                Modifier.align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(BadgeShape6)
+                    .background(BadgeDarkBg)
+                    .border(1.dp, StatusWarning.copy(alpha = 0.75f), BadgeShape6)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+        ) {
+          Text(
+              text = stringResource(R.string.status_coming_soon),
+              style = MaterialTheme.typography.labelSmall,
+              color = StatusWarning,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
       if (item.type.isNotBlank()) {
         Box(
             modifier =
-                Modifier.align(Alignment.BottomEnd)
+                Modifier.align(if (item.eps == 0) Alignment.TopEnd else Alignment.BottomEnd)
                     .padding(6.dp)
                     .clip(BadgeShape6)
                     .background(BadgeDarkBg)
@@ -445,6 +463,32 @@ fun TrendingRankCard(
             Icon(Icons.Rounded.Star, null, tint = StarGold, modifier = Modifier.size(11.dp))
             Spacer(Modifier.width(2.dp))
             Text("%.1f".format(item.rating), style = MaterialTheme.typography.labelSmall, color = Color.White)
+          }
+        }
+        if (item.eps == 0) {
+          Box(
+              modifier =
+                  Modifier.fillMaxWidth()
+                      .fillMaxHeight(0.32f)
+                      .align(Alignment.BottomCenter)
+                      .background(PosterBottomScrim)
+          )
+          Box(
+              modifier =
+                  Modifier.align(Alignment.BottomStart)
+                      .padding(6.dp)
+                      .clip(BadgeShape6)
+                      .background(BadgeDarkBg)
+                      .border(1.dp, StatusWarning.copy(alpha = 0.75f), BadgeShape6)
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+          ) {
+            Text(
+                text = stringResource(R.string.status_coming_soon),
+                style = MaterialTheme.typography.labelSmall,
+                color = StatusWarning,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
           }
         }
       }

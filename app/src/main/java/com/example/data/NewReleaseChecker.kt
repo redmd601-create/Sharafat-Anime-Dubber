@@ -1,24 +1,14 @@
 package com.example.data
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
-import coil.ImageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
-import coil.size.Precision
-import coil.size.Scale
 import com.example.AppConfig
 import com.example.data.local.AppPreferences
 import com.example.model.AnimeCard
 import com.example.model.ExploreFilter
 import com.example.model.LatestItem
-import com.example.ui.ads.AdUrlPolicy
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 data class ReleaseCheckResult(
     val newEpisodes: List<LatestItem> = emptyList(),
@@ -26,49 +16,55 @@ data class ReleaseCheckResult(
 )
 
 /**
- * Checks for newly uploaded episodes and newly added anime titles, fetches their poster artwork
- * through the shared cookie-aware ImageLoader, and dispatches rich release notifications.
+ * Checks for newly uploaded episodes and newly added anime titles in parallel and dispatches
+ * lightweight text notifications immediately (no artwork download delay).
  */
 class NewReleaseChecker(
-    context: Context,
     private val repository: AnimeRepository,
     private val preferences: AppPreferences,
     private val notifications: NotificationHelper,
-    private val imageLoader: ImageLoader,
 ) {
-  private val appContext = context.applicationContext
   private val checkMutex = Mutex()
 
   suspend fun checkAndNotify(notify: Boolean = true): ReleaseCheckResult =
       checkMutex.withLock {
         if (AppConfig.isSetupRequired()) return ReleaseCheckResult()
 
-        var newEpisodes: List<LatestItem> = emptyList()
-        var newAnimes: List<AnimeCard> = emptyList()
+        val (since, prevMaxId) =
+            coroutineScope {
+              val sinceDef = async { preferences.getLastSeenTime() }
+              val maxIdDef = async { preferences.getLastSeenMaxAnimeId() }
+              sinceDef.await() to maxIdDef.await()
+            }
 
-        // 1. Check newly uploaded episodes via r=latest&since=...
-        runCatching {
-          val since = preferences.getLastSeenTime()
-          val data = repository.getLatest(since)
-          if (data.now.isNotBlank()) {
-            preferences.setLastSeenTime(data.now)
+        val (latestData, browseData) =
+            coroutineScope {
+              val latestDef = async { runCatching { repository.getLatest(since) }.getOrNull() }
+              val browseDef = async {
+                runCatching { repository.browse(ExploreFilter(sort = "new"), page = 1, forceRefresh = true) }.getOrNull()
+              }
+              latestDef.await() to browseDef.await()
+            }
+
+        var newEpisodes: List<LatestItem> = emptyList()
+        if (latestData != null) {
+          if (latestData.now.isNotBlank()) {
+            preferences.setLastSeenTime(latestData.now)
           }
-          if (!since.isNullOrBlank() && data.items.isNotEmpty()) {
-            newEpisodes = data.items
+          if (!since.isNullOrBlank() && latestData.items.isNotEmpty()) {
+            newEpisodes = latestData.items
           }
         }
 
-        // 2. Check newly uploaded anime series (covers brand-new anime with 0 episodes yet).
-        runCatching {
-          val prevMaxId = preferences.getLastSeenMaxAnimeId()
-          val browse = repository.browse(ExploreFilter(sort = "new"), page = 1, forceRefresh = true)
-          val maxId = browse.items.maxOfOrNull { it.id } ?: 0
+        var newAnimes: List<AnimeCard> = emptyList()
+        if (browseData != null) {
+          val maxId = browseData.items.maxOfOrNull { it.id } ?: 0
           if (maxId > 0 && (prevMaxId == null || maxId > prevMaxId)) {
             preferences.setLastSeenMaxAnimeId(maxId)
             if (prevMaxId != null) {
               val episodeAnimeIds = newEpisodes.map { it.animeId }.toHashSet()
               newAnimes =
-                  browse.items
+                  browseData.items
                       .filter { it.id > prevMaxId && !episodeAnimeIds.contains(it.id) }
                       .sortedByDescending { it.id }
             }
@@ -76,50 +72,26 @@ class NewReleaseChecker(
         }
 
         if (notify && notifications.hasPermission()) {
-          if (newEpisodes.isNotEmpty()) {
-            val first = newEpisodes.first()
-            val artwork = loadNotificationArtwork(first.poster)
-            notifications.notifyNewEpisodes(
-                count = newEpisodes.size,
-                firstEpisodeId = first.episodeId,
-                animeTitle = first.title,
-                episodeNumber = first.number,
-                artwork = artwork,
-            )
-          }
           if (newAnimes.isNotEmpty()) {
             val first = newAnimes.first()
-            val artwork = loadNotificationArtwork(first.poster)
             notifications.notifyNewAnime(
                 count = newAnimes.size,
                 firstAnimeId = first.id,
                 animeTitle = first.title,
-                artwork = artwork,
+            )
+          }
+          if (newEpisodes.isNotEmpty()) {
+            val first = newEpisodes.first()
+            notifications.notifyNewEpisodes(
+                count = newEpisodes.size,
+                firstAnimeId = first.animeId,
+                firstEpisodeId = first.episodeId,
+                animeTitle = first.title,
+                episodeNumber = first.number,
             )
           }
         }
 
         ReleaseCheckResult(newEpisodes = newEpisodes, newAnimes = newAnimes)
-      }
-
-  private suspend fun loadNotificationArtwork(rawPosterUrl: String): Bitmap? =
-      withContext(Dispatchers.IO) {
-        val resolved = AppConfig.resolveMediaUrl(rawPosterUrl)
-        val safeUrl = AdUrlPolicy.sanitizeExternalHttpUrl(resolved) ?: return@withContext null
-        withTimeoutOrNull(6_000L) {
-          runCatching {
-            val request =
-                ImageRequest.Builder(appContext)
-                    .data(safeUrl)
-                    .size(720, 405)
-                    .scale(Scale.FILL)
-                    .precision(Precision.INEXACT)
-                    .allowHardware(false) // Required for NotificationCompat remote views.
-                    .allowRgb565(false)
-                    .build()
-            val result = imageLoader.execute(request)
-            (result as? SuccessResult)?.drawable?.let { (it as? BitmapDrawable)?.bitmap }
-          }.getOrNull()
-        }
       }
 }

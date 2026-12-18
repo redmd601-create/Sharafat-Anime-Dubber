@@ -171,12 +171,16 @@ fun DownloadsScreen(
                           .testTag("download_group_${first.animeId}"),
                   verticalAlignment = Alignment.CenterVertically,
               ) {
+                val groupPoster =
+                    remember(episodes) {
+                      episodes.firstNotNullOfOrNull { it.animePosterLocal.takeIf { p -> p.isNotBlank() } }.orEmpty()
+                    }
                 Surface(
                     shape = RoundedCornerShape(9.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.width(50.dp).aspectRatio(2f / 3f),
                 ) {
-                  AnimeImage(model = first.animePosterLocal, contentDescription = first.animeTitle, sizePreset = ImageSizePreset.POSTER, modifier = Modifier.fillMaxSize())
+                  AnimeImage(model = groupPoster, contentDescription = first.animeTitle, sizePreset = ImageSizePreset.POSTER, modifier = Modifier.fillMaxSize())
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -221,8 +225,10 @@ fun DownloadsScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     ) {
+                      val groupPosterFallback =
+                          episodes.firstNotNullOfOrNull { it.animePosterLocal.takeIf { p -> p.isNotBlank() } }.orEmpty()
                       AnimeImage(
-                          model = rec.thumbLocal.ifBlank { rec.animePosterLocal },
+                          model = rec.thumbLocal.ifBlank { rec.animePosterLocal.ifBlank { groupPosterFallback } },
                           contentDescription = "Episode ${rec.number}",
                           sizePreset = ImageSizePreset.THUMB,
                           modifier = Modifier.fillMaxSize(),

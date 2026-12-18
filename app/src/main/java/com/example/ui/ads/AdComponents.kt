@@ -25,6 +25,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -55,15 +56,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -87,6 +93,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -97,6 +104,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AppConfig
 import com.example.R
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.StatusWarning
 import com.example.viewmodel.AppViewModel
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -296,21 +304,31 @@ internal fun createSandboxedAdChromeClient(
 fun SmartlinkAdOverlay(
     ad: InterstitialAdRequest,
     splashVisible: Boolean,
+    isOnline: Boolean,
+    onRefreshConnectivity: () -> Unit,
     onDismiss: () -> Unit,
+    onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val latestOnDismiss by rememberUpdatedState(onDismiss)
+  val latestOnCancel by rememberUpdatedState(onCancel)
   val latestSplashVisible by rememberUpdatedState(splashVisible)
+  val latestIsOnline by rememberUpdatedState(isOnline)
   val bgArgb = MaterialTheme.colorScheme.background.toArgb()
 
   var remainingSec by remember(ad.id) { mutableIntStateOf(ad.countdownSeconds.coerceAtLeast(0)) }
   var loadProgress by remember(ad.id) { mutableIntStateOf(0) }
-  var isLoading by remember(ad.id) { mutableStateOf(true) }
+  var isLoading by remember(ad.id) { mutableStateOf(isOnline) }
+  var pageReady by remember(ad.id) { mutableStateOf(false) }
   var loadFailed by remember(ad.id) { mutableStateOf(false) }
   var rendererFailed by remember(ad.id) { mutableStateOf(false) }
   var unlockedByClick by remember(ad.id) { mutableStateOf(false) }
+  var retryKey by remember(ad.id) { mutableIntStateOf(0) }
+  var isLifecycleResumed by remember(ad.id) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
 
   val webViewRef = remember(ad.id) { AtomicReference<WebView?>(null) }
   val adClicked = remember(ad.id) { AtomicBoolean(false) }
@@ -318,16 +336,66 @@ fun SmartlinkAdOverlay(
   val handlerToken = remember(ad.id) { Any() }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-  // Keep the countdown running even if the ad fails to load; Skip unlocks at 0s or after a tap-out.
   val canSkip = remainingSec <= 0 || unlockedByClick
+  val hasNetworkIssue = !isOnline || loadFailed || rendererFailed
+  val canCountDown =
+      !splashVisible &&
+          isOnline &&
+          isLifecycleResumed &&
+          pageReady &&
+          !loadFailed &&
+          !rendererFailed &&
+          !unlockedByClick
+
+  fun isValidRenderedAdUrl(url: String?): Boolean {
+    return !url.isNullOrBlank() &&
+        (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
+  }
 
   fun finishOnce() {
     if (dismissed.compareAndSet(false, true)) latestOnDismiss()
   }
 
-  // Wait until splash finishes before ticking down the visible countdown.
-  LaunchedEffect(ad.id, splashVisible) {
-    if (splashVisible) return@LaunchedEffect
+  fun cancelOnce() {
+    if (dismissed.compareAndSet(false, true)) latestOnCancel()
+  }
+
+  fun triggerRetry() {
+    onRefreshConnectivity()
+    loadFailed = false
+    rendererFailed = false
+    pageReady = false
+    isLoading = latestIsOnline
+    loadProgress = 5
+    retryKey++
+  }
+
+  // Keep loading/ready state aligned with live connectivity; auto-retry transient failures on reconnect.
+  LaunchedEffect(ad.id, isOnline, splashVisible) {
+    if (!isOnline) {
+      isLoading = false
+      pageReady = false
+    } else if (!splashVisible && loadFailed && !rendererFailed) {
+      triggerRetry()
+    } else if (!splashVisible && !pageReady && !rendererFailed && !loadFailed) {
+      isLoading = true
+      loadProgress = 5
+    }
+  }
+
+  // Fail over cleanly if a connection is stalled (e.g., Wi-Fi with no internet) so the screen never hangs forever.
+  LaunchedEffect(ad.id, retryKey, splashVisible, isOnline, pageReady, loadFailed, rendererFailed) {
+    if (splashVisible || !isOnline || pageReady || loadFailed || rendererFailed) return@LaunchedEffect
+    delay(15_000L)
+    if (!pageReady && !loadFailed && !rendererFailed && !unlockedByClick) {
+      loadFailed = true
+      isLoading = false
+    }
+  }
+
+  // Tick the countdown only while the ad is visibly rendered, online, and in the foreground.
+  LaunchedEffect(ad.id, canCountDown) {
+    if (!canCountDown) return@LaunchedEffect
     while (remainingSec > 0) {
       delay(1_000L)
       remainingSec = (remainingSec - 1).coerceAtLeast(0)
@@ -338,8 +406,12 @@ fun SmartlinkAdOverlay(
   DisposableEffect(lifecycleOwner, ad.id) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_PAUSE -> runCatching { webViewRef.get()?.onPause() }
+        Lifecycle.Event.ON_PAUSE -> {
+          isLifecycleResumed = false
+          runCatching { webViewRef.get()?.onPause() }
+        }
         Lifecycle.Event.ON_RESUME -> {
+          isLifecycleResumed = true
           runCatching { webViewRef.get()?.onResume() }
           if (adClicked.compareAndSet(true, false)) finishOnce()
         }
@@ -354,7 +426,10 @@ fun SmartlinkAdOverlay(
   }
 
   BackHandler(enabled = !splashVisible) {
-    if (canSkip) finishOnce()
+    when {
+      canSkip -> finishOnce()
+      hasNetworkIssue -> cancelOnce()
+    }
   }
 
   Column(
@@ -392,10 +467,16 @@ fun SmartlinkAdOverlay(
         Spacer(Modifier.width(8.dp))
         Text(
             text =
-                if (isLoading && !loadFailed && !rendererFailed) stringResource(R.string.ad_loading)
-                else stringResource(R.string.ad_sponsored),
+                when {
+                  !isOnline -> stringResource(R.string.ad_paused_network)
+                  loadFailed || rendererFailed -> stringResource(R.string.ad_waiting_network)
+                  !pageReady -> stringResource(R.string.ad_loading)
+                  else -> stringResource(R.string.ad_sponsored)
+                },
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+                if (hasNetworkIssue) StatusWarning
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -424,21 +505,34 @@ fun SmartlinkAdOverlay(
         Surface(
             shape = SkipButtonShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border =
+                BorderStroke(
+                    1.dp,
+                    when {
+                      hasNetworkIssue -> StatusWarning.copy(alpha = 0.7f)
+                      !canCountDown -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                      else -> MaterialTheme.colorScheme.outlineVariant
+                    },
+                ),
             modifier = Modifier.height(48.dp).widthIn(min = 96.dp).testTag("ad_countdown_badge"),
         ) {
           Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
             Text(
                 text = stringResource(R.string.ad_skip_in, remainingSec),
                 style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
-                color = MaterialTheme.colorScheme.onSurface,
+                color =
+                    when {
+                      hasNetworkIssue -> StatusWarning
+                      !canCountDown -> MaterialTheme.colorScheme.onSurfaceVariant
+                      else -> MaterialTheme.colorScheme.onSurface
+                    },
             )
           }
         }
       }
     }
 
-    if (isLoading && !loadFailed && !rendererFailed) {
+    if (isOnline && isLoading && !loadFailed && !rendererFailed) {
       LinearProgressIndicator(
           progress = { loadProgress.coerceIn(5, 100) / 100f },
           modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -450,7 +544,7 @@ fun SmartlinkAdOverlay(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-      key(ad.id) {
+      key(ad.id, retryKey) {
         val lastTapMs = remember { AtomicLong(0L) }
         val lastExternalOpenMs = remember { AtomicLong(0L) }
         val tapHandledByNav = remember { AtomicBoolean(false) }
@@ -484,7 +578,7 @@ fun SmartlinkAdOverlay(
           return opened
         }
 
-        if (!splashVisible && !rendererFailed) {
+        if (!splashVisible && !rendererFailed && isOnline) {
           AndroidView(
               factory = { ctx ->
                 val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
@@ -558,6 +652,7 @@ fun SmartlinkAdOverlay(
                             }
                             currentUrl.set(url)
                             mainFrameErrorSinceStart.set(true)
+                            pageReady = false
                             loadFailed = true
                             isLoading = false
                             return true
@@ -571,6 +666,7 @@ fun SmartlinkAdOverlay(
                           if (normalized != null) {
                             currentUrl.set(normalized)
                             mainFrameErrorSinceStart.set(true)
+                            pageReady = false
                             loadFailed = true
                             isLoading = false
                           }
@@ -581,10 +677,12 @@ fun SmartlinkAdOverlay(
                           mainFrameErrorSinceStart.set(false)
                           if (!url.isNullOrBlank()) currentUrl.set(url)
                           isLoading = true
+                          pageReady = false
                         }
 
                         override fun onPageCommitVisible(view: WebView, url: String?) {
-                          if (!mainFrameErrorSinceStart.get()) {
+                          if (!mainFrameErrorSinceStart.get() && latestIsOnline && isValidRenderedAdUrl(url)) {
+                            pageReady = true
                             loadFailed = false
                           }
                         }
@@ -593,14 +691,32 @@ fun SmartlinkAdOverlay(
                           if (!url.isNullOrBlank()) currentUrl.set(url)
                           isLoading = false
                           loadProgress = 100
-                          if (!mainFrameErrorSinceStart.get()) {
+                          if (!mainFrameErrorSinceStart.get() && latestIsOnline && isValidRenderedAdUrl(url)) {
+                            pageReady = true
                             loadFailed = false
+                          } else if (mainFrameErrorSinceStart.get() || !latestIsOnline) {
+                            pageReady = false
+                            loadFailed = true
                           }
                         }
 
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                           if (request.isForMainFrame && !adClicked.get()) {
                             mainFrameErrorSinceStart.set(true)
+                            pageReady = false
+                            loadFailed = true
+                            isLoading = false
+                          }
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            errorResponse: WebResourceResponse,
+                        ) {
+                          if (request.isForMainFrame && errorResponse.statusCode >= 400 && !adClicked.get()) {
+                            mainFrameErrorSinceStart.set(true)
+                            pageReady = false
                             loadFailed = true
                             isLoading = false
                           }
@@ -611,6 +727,7 @@ fun SmartlinkAdOverlay(
                           val errUrl = error.url
                           if (errUrl.isNullOrBlank() || errUrl == view.url || errUrl == currentUrl.get()) {
                             mainFrameErrorSinceStart.set(true)
+                            pageReady = false
                             loadFailed = true
                             isLoading = false
                           }
@@ -623,6 +740,7 @@ fun SmartlinkAdOverlay(
                           if (webViewRef.get() === view) webViewRef.set(null)
                           destroyWebViewCleanly(view, isDestroyed)
                           rendererFailed = true
+                          pageReady = false
                           loadFailed = true
                           isLoading = false
                           return true
@@ -642,6 +760,7 @@ fun SmartlinkAdOverlay(
                   if (AdUrlPolicy.isAllowedInAppUrl(ad.url)) {
                     loadUrl(ad.url)
                   } else {
+                    pageReady = false
                     loadFailed = true
                     isLoading = false
                   }
@@ -657,24 +776,98 @@ fun SmartlinkAdOverlay(
           )
         }
 
-        if (loadFailed || rendererFailed) {
+        // Cover blank WebView while loading so users never see an empty black screen or tap blindly.
+        if (!splashVisible && isOnline && !pageReady && !loadFailed && !rendererFailed) {
           Column(
-              modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(28.dp),
+              modifier =
+                  Modifier.fillMaxSize()
+                      .background(MaterialTheme.colorScheme.background)
+                      .pointerInput(Unit) {}
+                      .padding(28.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.Center,
           ) {
-            Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.ad_load_error), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = { triggerExternalOpen(currentUrl.get() ?: ad.url) },
-                shape = SkipButtonShape,
-                modifier = Modifier.height(48.dp).testTag("ad_open_browser_button"),
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp),
+                strokeWidth = 3.dp,
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = stringResource(R.string.ad_loading),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+          }
+        }
+
+        if (hasNetworkIssue) {
+          Column(
+              modifier =
+                  Modifier.fillMaxSize()
+                      .background(MaterialTheme.colorScheme.background)
+                      .pointerInput(Unit) {}
+                      .padding(28.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+          ) {
+            Icon(
+                imageVector = if (!isOnline) Icons.Rounded.WifiOff else Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = StatusWarning,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text =
+                    if (!isOnline) stringResource(R.string.ad_offline_title)
+                    else stringResource(R.string.ad_load_error),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+            )
+            if (!isOnline) {
+              Spacer(Modifier.height(6.dp))
+              Text(
+                  text = stringResource(R.string.ad_offline_desc),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+              )
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text(stringResource(R.string.ad_open_browser))
+              Button(
+                  onClick = ::triggerRetry,
+                  shape = SkipButtonShape,
+                  modifier = Modifier.height(48.dp).testTag("ad_retry_button"),
+              ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.action_retry))
+              }
+              OutlinedButton(
+                  onClick = ::cancelOnce,
+                  shape = SkipButtonShape,
+                  modifier = Modifier.height(48.dp).testTag("ad_close_button"),
+              ) {
+                Text(stringResource(R.string.action_close))
+              }
+            }
+            if (isOnline && (loadFailed || rendererFailed)) {
+              Spacer(Modifier.height(10.dp))
+              TextButton(
+                  onClick = { triggerExternalOpen(currentUrl.get() ?: ad.url) },
+                  modifier = Modifier.height(48.dp).testTag("ad_open_browser_button"),
+              ) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.ad_open_browser))
+              }
             }
           }
         }

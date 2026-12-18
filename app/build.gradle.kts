@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.sharafatanime.k7m4px"
+    applicationId = "com.sharafatanimedubber.app"
     minSdk = 24
     targetSdk = 37
     versionCode = 1

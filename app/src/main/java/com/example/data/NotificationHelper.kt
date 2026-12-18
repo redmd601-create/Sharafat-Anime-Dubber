@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -153,16 +152,20 @@ class NotificationHelper(private val context: Context) {
 
   fun notifyNewEpisodes(
       count: Int,
+      firstAnimeId: Int,
       firstEpisodeId: Int,
       animeTitle: String,
       episodeNumber: Int,
-      artwork: Bitmap? = null,
   ) {
     if (!hasPermission() || count <= 0) return
     val intent =
         Intent(appContext, MainActivity::class.java).apply {
           flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-          putExtra(EXTRA_EPISODE_ID, firstEpisodeId)
+          if (firstAnimeId > 0) {
+            putExtra(EXTRA_ANIME_ID, firstAnimeId)
+          } else {
+            putExtra(EXTRA_EPISODE_ID, firstEpisodeId)
+          }
         }
     val pending =
         PendingIntent.getActivity(
@@ -178,34 +181,23 @@ class NotificationHelper(private val context: Context) {
     val text =
         if (count == 1) appContext.getString(R.string.notif_new_release_single_body, episodeNumber)
         else appContext.getString(R.string.notif_new_release_multi_body, safeTitle, episodeNumber, count - 1)
-    val builder =
+    val notif =
         NotificationCompat.Builder(appContext, CHANNEL_EPISODES)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pending)
-    if (artwork != null && !artwork.isRecycled) {
-      builder
-          .setLargeIcon(artwork)
-          .setStyle(
-              NotificationCompat.BigPictureStyle()
-                  .bigPicture(artwork)
-                  .bigLargeIcon(null as Bitmap?)
-                  .setBigContentTitle(title)
-                  .setSummaryText(text)
-          )
-    } else {
-      builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
-    }
-    runCatching { NotificationManagerCompat.from(appContext).notify(NEW_EPISODE_ID, builder.build()) }
+            .build()
+    runCatching { NotificationManagerCompat.from(appContext).notify(NEW_EPISODE_ID, notif) }
   }
 
   fun notifyNewAnime(
       count: Int,
       firstAnimeId: Int,
       animeTitle: String,
-      artwork: Bitmap? = null,
   ) {
     if (!hasPermission() || count <= 0) return
     val intent =
@@ -227,26 +219,16 @@ class NotificationHelper(private val context: Context) {
     val text =
         if (count == 1) appContext.getString(R.string.notif_new_anime_single_body)
         else appContext.getString(R.string.notif_new_anime_multi_body, safeTitle, count - 1)
-    val builder =
+    val notif =
         NotificationCompat.Builder(appContext, CHANNEL_EPISODES)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pending)
-    if (artwork != null && !artwork.isRecycled) {
-      builder
-          .setLargeIcon(artwork)
-          .setStyle(
-              NotificationCompat.BigPictureStyle()
-                  .bigPicture(artwork)
-                  .bigLargeIcon(null as Bitmap?)
-                  .setBigContentTitle(title)
-                  .setSummaryText(text)
-          )
-    } else {
-      builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
-    }
-    runCatching { NotificationManagerCompat.from(appContext).notify(NEW_ANIME_ID, builder.build()) }
+            .build()
+    runCatching { NotificationManagerCompat.from(appContext).notify(NEW_ANIME_ID, notif) }
   }
 }

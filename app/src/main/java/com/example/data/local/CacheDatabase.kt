@@ -30,6 +30,8 @@ data class DownloadEntity(
     val animeTitle: String,
     val animePosterLocal: String,
     val thumbLocal: String,
+    val posterUrl: String = "",
+    val thumbUrl: String = "",
     val seasonLabel: String,
     val number: Int,
     val title: String,
@@ -145,6 +147,9 @@ interface DownloadDao {
   @Query("UPDATE downloads SET animePosterLocal = :posterPath, thumbLocal = :thumbPath WHERE episodeId = :episodeId")
   suspend fun updateImages(episodeId: Int, posterPath: String, thumbPath: String)
 
+  @Query("UPDATE downloads SET animePosterLocal = :posterPath WHERE animeId = :animeId AND (animePosterLocal = '' OR animePosterLocal != :posterPath)")
+  suspend fun backfillAnimePoster(animeId: Int, posterPath: String)
+
   @Query("UPDATE downloads SET status = 'QUEUED', errorMessage = '' WHERE status = 'DOWNLOADING'")
   suspend fun resetDownloadingToQueued()
 
@@ -155,7 +160,7 @@ interface DownloadDao {
   suspend fun deleteAll()
 }
 
-@Database(entities = [ApiCacheEntity::class, DownloadEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ApiCacheEntity::class, DownloadEntity::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
   abstract fun apiCacheDao(): ApiCacheDao
   abstract fun downloadDao(): DownloadDao
@@ -169,9 +174,17 @@ abstract class AppDatabase : RoomDatabase() {
           }
         }
 
+    private val MIGRATION_2_3 =
+        object : Migration(2, 3) {
+          override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE downloads ADD COLUMN posterUrl TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE downloads ADD COLUMN thumbUrl TEXT NOT NULL DEFAULT ''")
+          }
+        }
+
     fun build(context: Context): AppDatabase =
         Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "sharafat_anime_local.db")
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
   }

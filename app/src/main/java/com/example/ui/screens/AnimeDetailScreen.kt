@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -267,7 +268,15 @@ fun AnimeDetailScreen(
               if (anime.type.isNotBlank()) MetaPill(text = anime.type)
               if (anime.status.isNotBlank()) MetaPill(text = anime.status)
               anime.year?.let { MetaPill(text = it.toString()) }
-              if (data.episodes.isNotEmpty()) MetaPill(text = "${data.episodes.size} Episodes")
+              if (data.episodes.isNotEmpty()) {
+                MetaPill(text = "${data.episodes.size} Episodes")
+              } else {
+                MetaPill(
+                    text = stringResource(R.string.status_coming_soon),
+                    icon = Icons.Rounded.Schedule,
+                    iconTint = StatusWarning,
+                )
+              }
             }
           }
 
@@ -275,8 +284,11 @@ fun AnimeDetailScreen(
           item(key = "detail_actions", contentType = "actions") {
             val targetEpisodeId = continueItem?.episodeId ?: data.episodes.minByOrNull { it.number }?.id
             val watchLabel =
-                if (continueItem != null) stringResource(R.string.detail_continue_ep, continueItem.number)
-                else stringResource(R.string.action_watch)
+                when {
+                  targetEpisodeId == null -> stringResource(R.string.status_coming_soon)
+                  continueItem != null -> stringResource(R.string.detail_continue_ep, continueItem.number)
+                  else -> stringResource(R.string.action_watch)
+                }
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -287,7 +299,11 @@ fun AnimeDetailScreen(
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.fillMaxWidth().height(50.dp).testTag("detail_watch_button"),
               ) {
-                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(22.dp))
+                Icon(
+                    imageVector = if (targetEpisodeId == null) Icons.Rounded.Schedule else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
                 Spacer(Modifier.width(6.dp))
                 Text(watchLabel, style = MaterialTheme.typography.titleMedium)
               }
@@ -513,12 +529,38 @@ fun AnimeDetailScreen(
 
           if (seasonEpisodes.isEmpty()) {
             item(key = "detail_no_eps", contentType = "no_eps") {
-              Text(
-                  text = stringResource(R.string.detail_no_episodes),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(horizontal = 16.dp),
-              )
+              Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainer,
+                  border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.35f)),
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("detail_coming_soon_card"),
+              ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Icon(
+                      imageVector = Icons.Rounded.Schedule,
+                      contentDescription = null,
+                      tint = StatusWarning,
+                      modifier = Modifier.size(22.dp),
+                  )
+                  Column {
+                    Text(
+                        text = stringResource(R.string.status_coming_soon),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = StatusWarning,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.detail_no_episodes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
             }
           } else {
             val fallbackThumb = anime.banner.ifBlank { anime.poster }

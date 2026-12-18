@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Sharafat Anime</string>
+    <string name="app_name">Sharafat Anime Dubber</string>
     <string name="default_site_name">Sharafat Anime Dubber</string>
 
     <!-- Navigation -->
@@ -33,6 +33,7 @@
     <string name="action_update">Update</string>
     <string name="action_play_now">Play now</string>
     <string name="action_play_offline">Play offline</string>
+    <string name="status_coming_soon">Coming soon</string>
 
     <!-- Banners & Errors -->
     <string name="banner_offline_cached">Offline — showing saved data</string>
@@ -160,7 +161,7 @@
     <string name="settings_storage">Download storage</string>
     <string name="settings_delete_all_downloads">Delete all downloads</string>
     <string name="settings_clear_cache">Clear cache</string>
-    <string name="settings_clear_cache_desc">Remove saved pages and image cache</string>
+    <string name="settings_clear_cache_desc">Remove cached pages and images (keeps downloads)</string>
     <string name="settings_cache_cleared">Cache cleared</string>
     <string name="settings_version">App version</string>
     <string name="settings_version_hint">Long-press for diagnostics</string>
@@ -188,7 +189,7 @@
     <string name="notif_download_failed">Download failed</string>
     <string name="notif_new_episodes_title">New episodes available</string>
     <string name="notif_new_release_single_title">New Release • %1$s</string>
-    <string name="notif_new_release_single_body">Episode %1$d is out now! Tap to watch.</string>
+    <string name="notif_new_release_single_body">Episode %1$d is out now! Tap to open.</string>
     <string name="notif_new_release_multi_title">%1$d New Releases</string>
     <string name="notif_new_release_multi_body">%1$s Ep %2$d and %3$d more are out now!</string>
     <string name="notif_new_anime_single_title">New Anime • %1$s</string>
@@ -202,7 +203,11 @@
     <string name="ad_skip">Skip</string>
     <string name="ad_skip_in">Skip in %ds</string>
     <string name="ad_loading">Loading ad…</string>
-    <string name="ad_load_error">Could not display ad in-app.</string>
+    <string name="ad_waiting_network">Waiting for connection…</string>
+    <string name="ad_paused_network">Paused — no internet</string>
+    <string name="ad_offline_title">No internet connection</string>
+    <string name="ad_offline_desc">Connect to the internet to load the ad and continue.</string>
+    <string name="ad_load_error">Could not load the ad due to a connection issue.</string>
     <string name="ad_open_browser">Open in browser</string>
     <string name="ad_close">Close ad</string>
 </resources>

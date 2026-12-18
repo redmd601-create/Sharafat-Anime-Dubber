@@ -101,6 +101,7 @@ import com.example.R
 import com.example.model.DownloadStatus
 import com.example.model.ExploreFilter
 import com.example.model.SiteConfig
+import com.example.ui.ads.AdUrlPolicy
 import com.example.ui.ads.BannerAdHost
 import com.example.ui.ads.SmartlinkAdOverlay
 import com.example.ui.ads.SocialBarAdHost
@@ -258,10 +259,18 @@ fun MainApp(
     }
 
     fun openExternalUrl(url: String) {
-      val trimmed = url.trim()
-      if (trimmed.isEmpty()) return
+      val safe = AdUrlPolicy.sanitizeExternalHttpUrl(url)
+      if (safe == null) {
+        appViewModel.emitMessage("Could not open link")
+        return
+      }
       runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val intent =
+            Intent(Intent.ACTION_VIEW, Uri.parse(safe)).apply {
+              addCategory(Intent.CATEGORY_BROWSABLE)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        context.startActivity(intent)
       }.onFailure {
         appViewModel.emitMessage("Could not open link")
       }
@@ -319,7 +328,7 @@ fun MainApp(
           is DeepLinkTarget.Episode -> openEpisodeWithAd(target.id)
           is DeepLinkTarget.Anime -> {
             playerFullscreen = false
-            navController.navigate(Routes.anime(target.id))
+            navController.navigate(Routes.anime(target.id)) { launchSingleTop = true }
           }
           DeepLinkTarget.Downloads -> navigateToTab(Routes.DOWNLOADS)
         }
@@ -946,6 +955,9 @@ private fun GlobalOverlayHost(
   val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
   val activeAd by appViewModel.activeAd.collectAsStateWithLifecycle()
   val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
+  val isOnline by
+      remember(appViewModel) { appViewModel.networkState.map { it.isOnline }.distinctUntilChanged() }
+          .collectAsStateWithLifecycle(initialValue = appViewModel.networkState.value.isOnline)
 
   // App update dialog (shown only after splash and any interstitial ad have closed).
   if (!showSplash && activeAd == null) {
@@ -993,7 +1005,10 @@ private fun GlobalOverlayHost(
     SmartlinkAdOverlay(
         ad = ad,
         splashVisible = showSplash,
+        isOnline = isOnline,
+        onRefreshConnectivity = { appViewModel.refreshConnectivity() },
         onDismiss = { appViewModel.dismissActiveAd() },
+        onCancel = { appViewModel.cancelActiveAd() },
     )
   }
 

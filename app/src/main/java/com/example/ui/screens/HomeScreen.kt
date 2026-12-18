@@ -154,6 +154,13 @@ private fun HomeContent(
     onOpenExternalLink: (String) -> Unit,
     onOpenExplore: (ExploreFilter) -> Unit,
 ) {
+  val comingSoonIds =
+      remember(data) {
+        buildSet {
+          data.trending.forEach { if (it.eps == 0) add(it.id) }
+          data.sections.forEach { sec -> sec.items.forEach { if (it.eps == 0) add(it.id) } }
+        }
+      }
   LazyColumn(
       modifier = Modifier.fillMaxSize().testTag("home_list"),
       contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
@@ -163,6 +170,7 @@ private fun HomeContent(
       item(key = "hero_slider", contentType = "hero") {
         HeroSlider(
             items = data.hero,
+            comingSoonIds = comingSoonIds,
             onHeroClick = { hero ->
               when {
                 hero.animeId != null -> onOpenAnime(hero.animeId)
@@ -283,6 +291,7 @@ private fun HomeContent(
 @Composable
 private fun HeroSlider(
     items: List<HeroItem>,
+    comingSoonIds: Set<Int>,
     onHeroClick: (HeroItem) -> Unit,
 ) {
   val pagerState = rememberPagerState(pageCount = { items.size })
@@ -394,15 +403,23 @@ private fun HeroSlider(
               )
             }
           }
+          val isComingSoon = hero.animeId != null && hero.animeId in comingSoonIds
           Button(
               onClick = { onHeroClick(hero) },
               shape = GenreChipShape,
               contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
               modifier = Modifier.height(48.dp),
           ) {
-            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(2.dp))
-            Text(stringResource(R.string.action_watch), style = MaterialTheme.typography.labelLarge)
+            if (!isComingSoon) {
+              Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(2.dp))
+            }
+            Text(
+                text =
+                    if (isComingSoon) stringResource(R.string.status_coming_soon)
+                    else stringResource(R.string.action_watch),
+                style = MaterialTheme.typography.labelLarge,
+            )
           }
         }
       }

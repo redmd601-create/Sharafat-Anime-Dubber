@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Periodically polls the website for newly uploaded anime or episodes while the app is closed and
- * posts a rich notification with the anime title and poster image.
+ * posts an immediate lightweight notification with the anime title.
  */
 class NewReleaseJobService : JobService() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

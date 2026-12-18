@@ -1,6 +1,9 @@
 package com.example.data.download
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import coil.Coil
+import coil.annotation.ExperimentalCoilApi
 import com.example.AppConfig
 import com.example.data.NotificationHelper
 import com.example.data.local.AppPreferences
@@ -10,6 +13,7 @@ import com.example.data.network.ConnectivityObserver
 import com.example.data.network.NetworkClient
 import com.example.model.DownloadRecord
 import com.example.model.DownloadStatus
+import com.example.ui.ads.AdUrlPolicy
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -28,10 +32,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -121,14 +127,20 @@ class EpisodeDownloadManager(
         }
       }
       kickQueue()
+      if (connectivity.currentState().isOnline) {
+        scope.launch { repairMissingImages() }
+      }
     }
 
     // Automatically resume queue when connectivity / Wi-Fi-only settings allow it.
     scope.launch {
       combine(connectivity.state, preferences.wifiOnlyFlow) { net, wifiOnly -> net to wifiOnly }
           .collect { (net, wifiOnly) ->
-            if (net.isOnline && (!wifiOnly || net.isWifi)) {
-              kickQueue()
+            if (net.isOnline) {
+              scope.launch { repairMissingImages() }
+              if (!wifiOnly || net.isWifi) {
+                kickQueue()
+              }
             }
           }
     }
@@ -171,13 +183,28 @@ class EpisodeDownloadManager(
     val preservedBytes = if (existing?.sourceUrl == req.downloadUrl && partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
     val preservedTotal = if (preservedBytes > 0L) (existing?.totalBytes ?: 0L).coerceAtLeast(0L) else 0L
     val preservedPct = if (preservedBytes > 0L) computePct(preservedBytes, preservedTotal, existing?.progress ?: 0) else 0
+    val resolvedPosterUrl = req.posterUrl.ifBlank { existing?.posterUrl.orEmpty() }
+    val resolvedThumbUrl = req.thumbUrl.ifBlank { existing?.thumbUrl.orEmpty() }
+    val (quickPosterPath, quickThumbPath) =
+        withContext(Dispatchers.IO) {
+          copyCachedImagesIfPresent(
+              episodeId = req.episodeId,
+              animeId = req.animeId,
+              posterUrl = resolvedPosterUrl,
+              thumbUrl = resolvedThumbUrl,
+              existingPoster = existing?.animePosterLocal.orEmpty(),
+              existingThumb = existing?.thumbLocal.orEmpty(),
+          )
+        }
     val entity =
         DownloadEntity(
             episodeId = req.episodeId,
             animeId = req.animeId,
             animeTitle = req.animeTitle,
-            animePosterLocal = existing?.animePosterLocal.orEmpty(),
-            thumbLocal = existing?.thumbLocal.orEmpty(),
+            animePosterLocal = quickPosterPath,
+            thumbLocal = quickThumbPath,
+            posterUrl = resolvedPosterUrl,
+            thumbUrl = resolvedThumbUrl,
             seasonLabel = req.seasonLabel,
             number = req.number,
             title = req.title,
@@ -194,8 +221,13 @@ class EpisodeDownloadManager(
     cancelledIds.remove(req.episodeId)
     pausedIds.remove(req.episodeId)
     dao.upsert(entity)
-    // Cache poster & thumbnail in background for offline Downloads tab.
-    scope.launch { cacheEpisodeImages(req.episodeId, req.animeId, req.posterUrl, req.thumbUrl) }
+    if (quickPosterPath.isNotEmpty()) {
+      dao.backfillAnimePoster(req.animeId, quickPosterPath)
+    }
+    // Persist poster & thumbnail in private filesDir so clearing cache never removes them.
+    if (quickPosterPath.isEmpty() || quickThumbPath.isEmpty()) {
+      scope.launch { cacheEpisodeImages(req.episodeId, req.animeId, resolvedPosterUrl, resolvedThumbUrl) }
+    }
 
     val net = connectivity.currentState()
     if (net.isOnline && preferences.isWifiOnly() && !net.isWifi) {
@@ -385,6 +417,16 @@ class EpisodeDownloadManager(
         dao.updateState(item.episodeId, DownloadStatus.DOWNLOADING.name, initialPct, "")
         notifications.notifyDownloadProgress(item.episodeId, item.animeTitle, item.number, initialPct, existingBytes, currentTotal)
 
+        // Ensure permanent poster & thumbnail are downloaded alongside the video if still missing.
+        val imageJob =
+            scope.launch {
+              val posterMissing = item.animePosterLocal.isBlank() || !isValidImageFile(File(item.animePosterLocal))
+              val thumbMissing = item.thumbLocal.isBlank() || !isValidImageFile(File(item.thumbLocal))
+              if (posterMissing || thumbMissing) {
+                cacheEpisodeImages(item.episodeId, item.animeId, item.posterUrl, item.thumbUrl)
+              }
+            }
+
         try {
           val resolved = network.resolveDownloadUrl(item.sourceUrl)
           if (pausedIds.contains(item.episodeId)) {
@@ -525,6 +567,8 @@ class EpisodeDownloadManager(
             partFile.delete()
           }
 
+          // Give the lightweight artwork download a moment to finish before marking DONE.
+          runCatching { withTimeoutOrNull(4_000L) { imageJob.join() } }
           dao.markDone(item.episodeId, targetFile.length())
           notifications.notifyDownloadComplete(item.episodeId, item.animeTitle, item.number)
         } catch (e: CancellationException) {
@@ -595,37 +639,172 @@ class EpisodeDownloadManager(
     }
   }
 
-  private suspend fun cacheEpisodeImages(episodeId: Int, animeId: Int, posterUrl: String, thumbUrl: String) {
+  private val imageRepairLock = Mutex()
+
+  private suspend fun repairMissingImages() =
+      withContext(Dispatchers.IO) {
+        if (!imageRepairLock.tryLock()) return@withContext
+        try {
+          val all = dao.getAll()
+          for (item in all) {
+            val posterOk = item.animePosterLocal.isNotBlank() && isValidImageFile(File(item.animePosterLocal))
+            val thumbOk = item.thumbLocal.isNotBlank() && isValidImageFile(File(item.thumbLocal))
+            if (!posterOk || !thumbOk) {
+              cacheEpisodeImages(item.episodeId, item.animeId, item.posterUrl, item.thumbUrl)
+            }
+          }
+        } finally {
+          imageRepairLock.unlock()
+        }
+      }
+
+  private fun copyCachedImagesIfPresent(
+      episodeId: Int,
+      animeId: Int,
+      posterUrl: String,
+      thumbUrl: String,
+      existingPoster: String,
+      existingThumb: String,
+  ): Pair<String, String> {
     ensureDirs()
     val posterFile = File(imagesDir, "poster_$animeId.jpg")
     val thumbFile = File(imagesDir, "thumb_$episodeId.jpg")
-    var posterPath = if (posterFile.exists() && posterFile.length() > 0L) posterFile.absolutePath else ""
-    var thumbPath = if (thumbFile.exists() && thumbFile.length() > 0L) thumbFile.absolutePath else ""
-    if (posterPath.isEmpty() && posterUrl.isNotBlank()) {
-      if (downloadSmallFile(posterUrl, posterFile)) posterPath = posterFile.absolutePath
+
+    var posterPath =
+        when {
+          isValidImageFile(posterFile) -> posterFile.absolutePath
+          existingPoster.isNotBlank() && isValidImageFile(File(existingPoster)) -> existingPoster
+          posterUrl.isNotBlank() && copyFromCoilDiskCache(posterUrl, posterFile) -> posterFile.absolutePath
+          else -> ""
+        }
+    var thumbPath =
+        when {
+          isValidImageFile(thumbFile) -> thumbFile.absolutePath
+          existingThumb.isNotBlank() && isValidImageFile(File(existingThumb)) -> existingThumb
+          thumbUrl.isNotBlank() && copyFromCoilDiskCache(thumbUrl, thumbFile) -> thumbFile.absolutePath
+          thumbUrl.isNotBlank() && thumbUrl == posterUrl && posterPath.isNotEmpty() && copyFileAtomically(File(posterPath), thumbFile) ->
+              thumbFile.absolutePath
+          else -> ""
+        }
+    if (posterPath.isEmpty() && thumbPath.isNotEmpty() && posterUrl == thumbUrl && copyFileAtomically(File(thumbPath), posterFile)) {
+      posterPath = posterFile.absolutePath
     }
-    if (thumbPath.isEmpty() && thumbUrl.isNotBlank()) {
-      if (downloadSmallFile(thumbUrl, thumbFile)) thumbPath = thumbFile.absolutePath
+    return posterPath to thumbPath
+  }
+
+  private suspend fun cacheEpisodeImages(episodeId: Int, animeId: Int, posterUrl: String, thumbUrl: String) =
+      withContext(Dispatchers.IO) {
+        ensureDirs()
+        val posterFile = File(imagesDir, "poster_$animeId.jpg")
+        val thumbFile = File(imagesDir, "thumb_$episodeId.jpg")
+        var posterPath = if (isValidImageFile(posterFile)) posterFile.absolutePath else ""
+        var thumbPath = if (isValidImageFile(thumbFile)) thumbFile.absolutePath else ""
+
+        if (posterPath.isEmpty() && posterUrl.isNotBlank()) {
+          if (copyFromCoilDiskCache(posterUrl, posterFile) || downloadImageAtomically(posterUrl, posterFile)) {
+            posterPath = posterFile.absolutePath
+          }
+        }
+        if (thumbPath.isEmpty() && thumbUrl.isNotBlank()) {
+          val copiedSame = thumbUrl == posterUrl && posterPath.isNotEmpty() && copyFileAtomically(File(posterPath), thumbFile)
+          if (copiedSame || copyFromCoilDiskCache(thumbUrl, thumbFile) || downloadImageAtomically(thumbUrl, thumbFile)) {
+            thumbPath = thumbFile.absolutePath
+          }
+        }
+        // Fallback: if the episode thumbnail failed to fetch, copy the anime poster so Downloads stays visually complete.
+        if (thumbPath.isEmpty() && posterPath.isNotEmpty() && copyFileAtomically(File(posterPath), thumbFile)) {
+          thumbPath = thumbFile.absolutePath
+        }
+        if (posterPath.isNotEmpty() || thumbPath.isNotEmpty()) {
+          if (dao.getByEpisode(episodeId) != null) {
+            dao.updateImages(episodeId, posterPath, thumbPath)
+          }
+          if (posterPath.isNotEmpty()) {
+            dao.backfillAnimePoster(animeId, posterPath)
+          }
+        }
+      }
+
+  @OptIn(ExperimentalCoilApi::class)
+  private fun copyFromCoilDiskCache(url: String, dest: File): Boolean {
+    val resolved = AppConfig.resolveMediaUrl(url)
+    if (resolved.isBlank()) return false
+    return runCatching {
+      val snapshot = Coil.imageLoader(appContext).diskCache?.openSnapshot(resolved) ?: return@runCatching false
+      snapshot.use { snap -> copyFileAtomically(snap.data.toFile(), dest) }
+    }.getOrDefault(false)
+  }
+
+  private suspend fun downloadImageAtomically(url: String, dest: File): Boolean {
+    val resolved = AppConfig.resolveMediaUrl(url)
+    val safeUrl = AdUrlPolicy.sanitizeExternalHttpUrl(resolved) ?: return false
+    repeat(2) { attempt ->
+      val tmp = File(dest.parentFile ?: imagesDir, "${dest.name}.tmp")
+      val ok =
+          try {
+            val req = Request.Builder().url(safeUrl).get().build()
+            network.imageClient.newCall(req).execute().use { resp ->
+              if (!resp.isSuccessful) return@use false
+              val body = resp.body ?: return@use false
+              FileOutputStream(tmp).use { out ->
+                body.byteStream().copyTo(out)
+                out.flush()
+              }
+              if (!tmp.exists() || tmp.length() <= 16L || looksLikeHtml(tmp) || !isValidImageFile(tmp)) {
+                false
+              } else {
+                replaceFileAtomically(tmp, dest)
+              }
+            }
+          } catch (_: Exception) {
+            false
+          } finally {
+            if (tmp.exists()) runCatching { tmp.delete() }
+          }
+      if (ok) return true
+      if (attempt == 0) delay(700L)
     }
-    if (posterPath.isNotEmpty() || thumbPath.isNotEmpty()) {
-      dao.updateImages(episodeId, posterPath, thumbPath)
+    return false
+  }
+
+  private fun copyFileAtomically(src: File, dest: File): Boolean {
+    if (!src.exists() || src.length() <= 16L) return false
+    val tmp = File(dest.parentFile ?: imagesDir, "${dest.name}.tmp")
+    return try {
+      src.inputStream().use { input ->
+        FileOutputStream(tmp).use { out ->
+          input.copyTo(out)
+          out.flush()
+        }
+      }
+      if (isValidImageFile(tmp)) replaceFileAtomically(tmp, dest) else false
+    } catch (_: Exception) {
+      false
+    } finally {
+      if (tmp.exists()) runCatching { tmp.delete() }
     }
   }
 
-  private fun downloadSmallFile(url: String, dest: File): Boolean {
+  private fun replaceFileAtomically(tmp: File, dest: File): Boolean {
+    if (dest.exists()) dest.delete()
+    if (tmp.renameTo(dest)) return isValidImageFile(dest)
     return try {
-      val resolved = com.example.AppConfig.resolveMediaUrl(url)
-      if (resolved.isBlank()) return false
-      val req = Request.Builder().url(resolved).get().build()
-      network.imageClient.newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) return false
-        val body = resp.body ?: return false
-        FileOutputStream(dest).use { out -> body.byteStream().copyTo(out) }
-        dest.exists() && dest.length() > 0L
-      }
+      tmp.copyTo(dest, overwrite = true)
+      tmp.delete()
+      isValidImageFile(dest)
     } catch (_: Exception) {
+      runCatching { dest.delete() }
       false
     }
+  }
+
+  private fun isValidImageFile(file: File): Boolean {
+    if (!file.exists() || file.length() <= 16L) return false
+    return runCatching {
+      val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(file.absolutePath, opts)
+      opts.outWidth > 0 && opts.outHeight > 0
+    }.getOrDefault(false)
   }
 
   private fun extractExtension(url: String): String {

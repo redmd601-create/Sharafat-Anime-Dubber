@@ -181,6 +181,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
           refreshAppConfig()
           refreshContinueWatching()
           if (user.value != null) refreshSaved()
+          if (System.currentTimeMillis() - lastLatestCheckMs > 15_000L) {
+            launch { checkNewEpisodes(notify = true) }
+          }
         }
         wasOnline = state.isOnline
       }
@@ -212,7 +215,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         if (user.value != null) refreshSaved()
         _resumedEvents.tryEmit(Unit)
       }
-      if (now - lastLatestCheckMs > 30_000L) {
+      if (now - lastLatestCheckMs > 15_000L) {
         viewModelScope.launch { checkNewEpisodes(notify = true) }
       }
     }
@@ -461,9 +464,17 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         )
   }
 
+  fun refreshConnectivity() {
+    container.connectivity.refresh()
+  }
+
   fun dismissActiveAd() {
     val current = _activeAd.value ?: return
     _activeAd.value = null
     current.onComplete?.invoke()
+  }
+
+  fun cancelActiveAd() {
+    _activeAd.value = null
   }
 }

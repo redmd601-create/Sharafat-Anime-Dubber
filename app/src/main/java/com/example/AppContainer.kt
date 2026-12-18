@@ -49,7 +49,7 @@ class AppContainer private constructor(context: Context) {
 
   private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   val imageLoader: ImageLoader = buildImageLoader()
-  val releaseChecker = NewReleaseChecker(appContext, repository, preferences, notifications, imageLoader)
+  val releaseChecker = NewReleaseChecker(repository, preferences, notifications)
 
   init {
     Coil.setImageLoader(imageLoader)

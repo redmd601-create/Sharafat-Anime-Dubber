@@ -205,7 +205,7 @@ object JsonParsers {
           status = obj.str("status"),
           rating = obj.doubleVal("rating", 0.0),
           year = obj.intOrNull("year"),
-          eps = obj.intVal("eps", 0),
+          eps = if (obj.has("eps") && !obj.isNull("eps")) obj.intVal("eps", 0).coerceAtLeast(0) else -1,
           genres = obj.stringList("genres"),
           trendingRank = obj.intOrNull("trending_rank"),
       )
