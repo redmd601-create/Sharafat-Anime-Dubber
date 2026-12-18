@@ -14,6 +14,7 @@ import com.example.data.NotificationHelper
 import com.example.data.download.EpisodeDownloadManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
+import com.example.data.network.AdBlockDetector
 import com.example.data.network.ConnectivityObserver
 import com.example.data.network.NetworkClient
 import java.io.File
@@ -34,6 +35,7 @@ class AppContainer private constructor(context: Context) {
   val preferences = AppPreferences(appContext)
   val database = AppDatabase.build(appContext)
   val connectivity = ConnectivityObserver(appContext)
+  val adBlockDetector = AdBlockDetector(appContext)
   val notifications = NotificationHelper(appContext)
   val network = NetworkClient(preferences) { _unauthorizedEvents.tryEmit(Unit) }
   val repository = AnimeRepository(appContext, network, database.apiCacheDao(), preferences)
@@ -61,8 +63,8 @@ class AppContainer private constructor(context: Context) {
     return ImageLoader.Builder(appContext)
         .okHttpClient(network.imageClient)
         .allowHardware(true)
-        .allowRgb565(true)
-        .bitmapFactoryMaxParallelism(2)
+        .allowRgb565(false)
+        .bitmapFactoryMaxParallelism(3)
         .precision(Precision.INEXACT)
         .crossfade(false)
         .memoryCache {

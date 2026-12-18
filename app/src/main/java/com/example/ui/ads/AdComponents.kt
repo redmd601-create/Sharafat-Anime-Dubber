@@ -897,6 +897,9 @@ fun SocialBarAdHost(
   val hasActiveAd by
       remember(appViewModel) { appViewModel.activeAd.map { it != null }.distinctUntilChanged() }
           .collectAsStateWithLifecycle(initialValue = appViewModel.activeAd.value != null)
+  val isAdBlocked by
+      remember(appViewModel) { appViewModel.adBlockStatus.map { it.blocked }.distinctUntilChanged() }
+          .collectAsStateWithLifecycle(initialValue = appViewModel.adBlockStatus.value.blocked)
 
   var dismissed by remember { mutableStateOf(false) }
   var rendererFailed by remember { mutableStateOf(false) }
@@ -904,10 +907,10 @@ fun SocialBarAdHost(
   var hasContent by remember { mutableStateOf(false) }
   var measuredHeightDp by remember { mutableIntStateOf(96) }
 
-  LaunchedEffect(dismissed, rendererFailed, isOnline, showSplash, hasActiveAd) {
-    if (!everAllowed && !dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd) {
+  LaunchedEffect(dismissed, rendererFailed, isOnline, showSplash, hasActiveAd, isAdBlocked) {
+    if (!everAllowed && !dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked) {
       delay(1_800L)
-      if (!dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd) {
+      if (!dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked) {
         everAllowed = true
       }
     }
@@ -921,7 +924,7 @@ fun SocialBarAdHost(
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
   val handlerToken = remember { Any() }
 
-  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd
+  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked
   val latestShouldPause by rememberUpdatedState(shouldPause)
   val shouldBeVisible = !shouldPause && hasContent
 

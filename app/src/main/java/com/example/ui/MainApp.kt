@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -98,6 +100,7 @@ import androidx.navigation.navArgument
 import com.example.AppConfig
 import com.example.AppContainer
 import com.example.R
+import com.example.data.network.AdBlockReason
 import com.example.model.DownloadStatus
 import com.example.model.ExploreFilter
 import com.example.model.SiteConfig
@@ -105,6 +108,7 @@ import com.example.ui.ads.AdUrlPolicy
 import com.example.ui.ads.BannerAdHost
 import com.example.ui.ads.SmartlinkAdOverlay
 import com.example.ui.ads.SocialBarAdHost
+import com.example.ui.components.AdBlockGateScreen
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.HostBlockedScreen
 import com.example.ui.components.ImageSizePreset
@@ -274,16 +278,6 @@ fun MainApp(
       }.onFailure {
         appViewModel.emitMessage("Could not open link")
       }
-    }
-
-    fun shareText(title: String, url: String) {
-      val intent =
-          Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, title)
-            putExtra(Intent.EXTRA_TEXT, "$title\n$url")
-          }
-      runCatching { context.startActivity(Intent.createChooser(intent, "Share via")) }
     }
 
     LaunchedEffect(Unit) {
@@ -556,7 +550,6 @@ fun MainApp(
                       onOpenAdminPanel = { openExternalUrl(AppConfig.adminPanelUrl()) },
                       onOpenSaved = { navigateToTab(Routes.SAVED) },
                       onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
-                      onShareApp = { shareText(appViewModel.siteConfig.value.siteName, AppConfig.normalizedBaseUrl()) },
                       onLogout = { accountVm.logout() },
                       onToast = { appViewModel.emitMessage(it) },
                   )
@@ -646,7 +639,6 @@ fun MainApp(
                       onSelectSeason = { detailVm.selectSeason(it) },
                       onWatchEpisode = ::openEpisodeWithAd,
                       onToggleSave = { appViewModel.toggleSave(animeId, isSaved) },
-                      onShare = { title -> shareText(title, AppConfig.shareAnimeUrl(animeId, appViewModel.siteConfig.value.shareBase)) },
                       onDownloadEpisode = { appViewModel.requestEpisodeDownload(it, fromWatchScreen = false) },
                       onDownloadSeason = { appViewModel.requestSeasonDownload(it) },
                       onPauseDownload = { appViewModel.pauseDownload(it) },
@@ -684,6 +676,9 @@ fun MainApp(
                   val isAdShowing by
                       remember(appViewModel) { appViewModel.activeAd.map { it != null }.distinctUntilChanged() }
                           .collectAsStateWithLifecycle(initialValue = appViewModel.activeAd.value != null)
+                  val isAdBlocked by
+                      remember(appViewModel) { appViewModel.adBlockStatus.map { it.blocked }.distinctUntilChanged() }
+                          .collectAsStateWithLifecycle(initialValue = appViewModel.adBlockStatus.value.blocked)
                   LaunchedEffect(watchState.hostBlocked) {
                     if (watchState.hostBlocked) appViewModel.markHostBlocked(true)
                   }
@@ -707,7 +702,7 @@ fun MainApp(
                       isFullscreen = playerFullscreen,
                       savedIds = savedIds,
                       downloadsByEpisode = downloadsByEpisode,
-                      pauseForOverlay = isAdShowing,
+                      pauseForOverlay = isAdShowing || isAdBlocked,
                       onFullscreenChange = { playerFullscreen = it },
                       onBack = {
                         playerFullscreen = false
@@ -725,9 +720,6 @@ fun MainApp(
                       onSelectSeason = { watchVm.selectSeason(it) },
                       onToggleSave = { animeId, currentlySaved ->
                         appViewModel.toggleSave(animeId, currentlySaved) { next -> watchVm.setSaved(next) }
-                      },
-                      onShareEpisode = { epId, label ->
-                        shareText(label, AppConfig.shareEpisodeUrl(epId, appViewModel.siteConfig.value.shareBase))
                       },
                       onReportProgress = { appViewModel.recordLocalProgressImmediate(it) },
                       onReportView = { watchVm.reportViewOnce(it) },
@@ -951,16 +943,18 @@ private fun GlobalOverlayHost(
     appViewModel: AppViewModel,
     onOpenExternalUrl: (String) -> Unit,
 ) {
+  val context = LocalContext.current
   val pendingUpdate by appViewModel.pendingUpdate.collectAsStateWithLifecycle()
   val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
   val activeAd by appViewModel.activeAd.collectAsStateWithLifecycle()
+  val adBlockStatus by appViewModel.adBlockStatus.collectAsStateWithLifecycle()
   val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
   val isOnline by
       remember(appViewModel) { appViewModel.networkState.map { it.isOnline }.distinctUntilChanged() }
           .collectAsStateWithLifecycle(initialValue = appViewModel.networkState.value.isOnline)
 
-  // App update dialog (shown only after splash and any interstitial ad have closed).
-  if (!showSplash && activeAd == null) {
+  // App update dialog (shown only after splash, ad-block gate, and any interstitial ad have closed).
+  if (!showSplash && !adBlockStatus.blocked && activeAd == null) {
     pendingUpdate?.let { update ->
       AlertDialog(
           onDismissRequest = { appViewModel.dismissUpdateFor24h() },
@@ -1001,18 +995,47 @@ private fun GlobalOverlayHost(
   }
 
   // Full-screen in-app ad browser sits beneath SplashOverlay so launch transitions without flashing Home.
-  activeAd?.let { ad ->
-    SmartlinkAdOverlay(
-        ad = ad,
-        splashVisible = showSplash,
-        isOnline = isOnline,
-        onRefreshConnectivity = { appViewModel.refreshConnectivity() },
-        onDismiss = { appViewModel.dismissActiveAd() },
-        onCancel = { appViewModel.cancelActiveAd() },
+  if (!adBlockStatus.blocked) {
+    activeAd?.let { ad ->
+      SmartlinkAdOverlay(
+          ad = ad,
+          splashVisible = showSplash,
+          isOnline = isOnline,
+          onRefreshConnectivity = { appViewModel.refreshConnectivity() },
+          onDismiss = { appViewModel.dismissActiveAd() },
+          onCancel = { appViewModel.cancelActiveAd() },
+      )
+    }
+  }
+
+  // Full-screen gate shown before entering the app when an ad-blocking Private DNS or VPN is detected.
+  if (adBlockStatus.blocked) {
+    BackHandler(enabled = !showSplash) { /* Block dismissing the gate via Back. */ }
+    AdBlockGateScreen(
+        status = adBlockStatus,
+        onOpenSettings = {
+          val actions =
+              if (adBlockStatus.reason == AdBlockReason.VPN_AD_BLOCK) {
+                listOf(Settings.ACTION_VPN_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS)
+              } else {
+                listOf(Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS)
+              }
+          val opened =
+              actions.any { action ->
+                runCatching {
+                  context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
+              }
+          if (!opened) {
+            appViewModel.emitMessage("Could not open system settings")
+          }
+        },
+        onCheckAgain = { appViewModel.recheckAdBlocker() },
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) {},
     )
   }
 
-  // Animated splash overlay fading out into the app (or launch ad).
+  // Animated splash overlay fading out into the app (or launch ad / ad-block gate).
   SplashOverlay(visible = showSplash, config = siteConfig)
 }
 

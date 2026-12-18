@@ -7,6 +7,7 @@ import com.example.AppConfig
 import com.example.AppContainer
 import com.example.data.compareSemver
 import com.example.data.download.DownloadEnqueueRequest
+import com.example.data.network.AdBlockStatus
 import com.example.data.network.ApiException
 import com.example.data.network.HostBlockedException
 import com.example.model.AnimeCard
@@ -19,6 +20,7 @@ import com.example.model.SiteConfig
 import com.example.model.UpdateInfo
 import com.example.model.UserProfile
 import com.example.ui.ads.InterstitialAdRequest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
 data class NewEpisodesBannerState(
@@ -70,6 +73,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
   private val _hostBlocked = MutableStateFlow(false)
   val hostBlocked: StateFlow<Boolean> = _hostBlocked.asStateFlow()
+
+  private val _adBlockStatus =
+      MutableStateFlow(container.adBlockDetector.quickCheck(container.connectivity.currentState().isOnline))
+  val adBlockStatus: StateFlow<AdBlockStatus> = _adBlockStatus.asStateFlow()
 
   private val _noticeDismissed = MutableStateFlow(false)
   val noticeDismissed: StateFlow<Boolean> = _noticeDismissed.asStateFlow()
@@ -117,6 +124,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private var launchAdShown = false
   private var adSeq = 0L
   private var adUnlockedWatchEpisodeId: Int? = null
+  private var adBlockCheckJob: Job? = null
 
   init {
     // Mount launch ad immediately behind the splash overlay so anime cards never flash before it.
@@ -140,6 +148,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         if (!prefs.getToken().isNullOrBlank()) {
           launch { runCatching { repo.fetchMe() } }
           launch { refreshSaved() }
+        }
+        if (!_adBlockStatus.value.blocked) {
+          withTimeoutOrNull(1_500L) { performAdBlockCheck(showSpinner = false) }
         }
       }
       delay(200L)
@@ -186,6 +197,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
           }
         }
         wasOnline = state.isOnline
+        scheduleAdBlockCheck(debounceMs = 250L)
       }
     }
 
@@ -205,6 +217,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
   fun onAppResumed() {
     container.connectivity.refresh()
+    scheduleAdBlockCheck(debounceMs = 0L, showSpinner = _adBlockStatus.value.blocked)
     if (!setupRequired && networkState.value.isOnline) {
       val now = System.currentTimeMillis()
       if (now - lastResumeRefreshMs >= 5_000L) {
@@ -466,6 +479,47 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
   fun refreshConnectivity() {
     container.connectivity.refresh()
+  }
+
+  fun recheckAdBlocker() {
+    container.connectivity.refresh()
+    scheduleAdBlockCheck(debounceMs = 0L, showSpinner = true)
+  }
+
+  private fun scheduleAdBlockCheck(debounceMs: Long, showSpinner: Boolean = false) {
+    adBlockCheckJob?.cancel()
+    adBlockCheckJob =
+        viewModelScope.launch {
+          if (debounceMs > 0L) delay(debounceMs)
+          performAdBlockCheck(showSpinner = showSpinner)
+        }
+  }
+
+  private suspend fun performAdBlockCheck(showSpinner: Boolean) {
+    val net = container.connectivity.currentState()
+    if (!net.isOnline) {
+      _adBlockStatus.value = AdBlockStatus()
+      return
+    }
+    val wasBlocked = _adBlockStatus.value.blocked
+    val quick = container.adBlockDetector.quickCheck(isOnline = true)
+    if (quick.blocked) {
+      _adBlockStatus.value = quick
+      return
+    }
+    if (showSpinner && wasBlocked) {
+      _adBlockStatus.value = _adBlockStatus.value.copy(checking = true)
+    }
+    val result = runCatching { container.adBlockDetector.check(isOnline = true, isVpnHint = net.isVpn) }.getOrNull()
+    if (result != null) {
+      _adBlockStatus.value = result
+      if (wasBlocked && !result.blocked && !setupRequired) {
+        refreshAppConfig()
+        _reconnectedEvents.tryEmit(Unit)
+      }
+    } else if (showSpinner && wasBlocked) {
+      _adBlockStatus.value = _adBlockStatus.value.copy(checking = false)
+    }
   }
 
   fun dismissActiveAd() {

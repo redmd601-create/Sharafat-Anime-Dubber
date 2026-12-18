@@ -4,7 +4,7 @@ object AppConfig {
   /** Base URL of your existing anime website (no trailing slash). */
   const val BASE_URL: String = "https://sharafatanimedubber.site.je"
 
-  const val APP_VERSION: String = "1.0.0"
+  const val APP_VERSION: String = "1.0.1"
   const val DEFAULT_SITE_NAME: String = "Sharafat Anime Dubber"
   const val DEFAULT_ACCENT: String = "#d946ef"
 
@@ -68,16 +68,6 @@ object AppConfig {
           else -> "$base/${cleaned.removePrefix("./")}"
         }
     return resolved.replace(" ", "%20")
-  }
-
-  fun shareAnimeUrl(animeId: Int, shareBase: String? = null): String {
-    val base = shareBase?.takeIf { it.isNotBlank() }?.trimEnd('/') ?: normalizedBaseUrl()
-    return "$base/s.php?a=$animeId"
-  }
-
-  fun shareEpisodeUrl(episodeId: Int, shareBase: String? = null): String {
-    val base = shareBase?.takeIf { it.isNotBlank() }?.trimEnd('/') ?: normalizedBaseUrl()
-    return "$base/s.php?e=$episodeId"
   }
 
   fun adminPanelUrl(): String = "${normalizedBaseUrl()}/admin/"

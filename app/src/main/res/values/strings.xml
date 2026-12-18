@@ -210,4 +210,21 @@
     <string name="ad_load_error">Could not load the ad due to a connection issue.</string>
     <string name="ad_open_browser">Open in browser</string>
     <string name="ad_close">Close ad</string>
+
+    <!-- Ad-Blocker / Private DNS Gate -->
+    <string name="adblock_dns_title">Private DNS detected</string>
+    <string name="adblock_dns_desc">An ad-blocking Private DNS is currently active on your device. Please disable it so the app can load ads and stay free to use.</string>
+    <string name="adblock_dns_steps">1. Tap Open Settings below\n2. Go to Private DNS (under Connections or More connection settings)\n3. Choose Off or Automatic, then return here</string>
+    <string name="adblock_vpn_title">VPN ad blocker detected</string>
+    <string name="adblock_vpn_desc">Using a VPN is completely fine, but your current VPN is blocking ads. Please turn off its built-in ad blocker or switch to a VPN that does not block ads.</string>
+    <string name="adblock_vpn_steps">1. Tap Open VPN Settings below\n2. Turn off ad blocking in your VPN app (or disconnect that VPN)\n3. Return here and tap Check again</string>
+    <string name="adblock_generic_title">Ad blocker detected</string>
+    <string name="adblock_generic_desc">An ad blocker, custom DNS, or filtered VPN is preventing ads from loading. Please disable ad blocking to continue using the app.</string>
+    <string name="adblock_generic_steps">1. Disable any ad-blocking Private DNS, VPN, or ad-blocker app\n2. Return here and tap Check again</string>
+    <string name="adblock_vpn_ok_note">Normal VPNs (without ad blocking) and all countries are supported.</string>
+    <string name="adblock_open_settings">Open Settings</string>
+    <string name="adblock_open_vpn_settings">Open VPN Settings</string>
+    <string name="adblock_check_again">Check again</string>
+    <string name="adblock_checking">Checking…</string>
+    <string name="adblock_detected_host">Active DNS: %s</string>
 </resources>

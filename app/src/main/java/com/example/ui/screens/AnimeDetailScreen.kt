@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -109,7 +108,6 @@ fun AnimeDetailScreen(
     onSelectSeason: (Int) -> Unit,
     onWatchEpisode: (Int) -> Unit,
     onToggleSave: () -> Unit,
-    onShare: (title: String) -> Unit,
     onDownloadEpisode: (DownloadEnqueueRequest) -> Unit,
     onDownloadSeason: (List<DownloadEnqueueRequest>) -> Unit,
     onPauseDownload: (Int) -> Unit,
@@ -280,7 +278,7 @@ fun AnimeDetailScreen(
             }
           }
 
-          // Primary actions: Watch / Continue Ep N, Save, Share, Download season.
+          // Primary actions: Watch / Continue Ep N, Save, Download season.
           item(key = "detail_actions", contentType = "actions") {
             val targetEpisodeId = continueItem?.episodeId ?: data.episodes.minByOrNull { it.number }?.id
             val watchLabel =
@@ -335,17 +333,6 @@ fun AnimeDetailScreen(
                       color = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                       maxLines = 1,
                   )
-                }
-                OutlinedButton(
-                    onClick = { onShare(anime.title) },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("detail_share_button"),
-                ) {
-                  Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.width(5.dp))
-                  Text(stringResource(R.string.action_share), maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {

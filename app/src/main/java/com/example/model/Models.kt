@@ -302,6 +302,9 @@ data class CachedResult<T>(
 data class NetworkState(
     val isOnline: Boolean = true,
     val isWifi: Boolean = false,
+    val isVpn: Boolean = false,
+    val isPrivateDnsActive: Boolean = false,
+    val privateDnsHost: String? = null,
 )
 
 @Immutable

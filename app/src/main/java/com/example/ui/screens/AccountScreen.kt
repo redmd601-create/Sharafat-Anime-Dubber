@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -79,7 +78,6 @@ fun AccountScreen(
     onOpenAdminPanel: () -> Unit,
     onOpenSaved: () -> Unit,
     onOpenSettings: () -> Unit,
-    onShareApp: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -115,13 +113,6 @@ fun AccountScreen(
                 onClick = onOpenSettings,
                 testTag = "account_settings_row",
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            AccountMenuRow(
-                icon = Icons.Rounded.Share,
-                label = stringResource(R.string.account_share_app),
-                onClick = onShareApp,
-                testTag = "account_share_row",
-            )
           }
         }
       } else {
@@ -132,7 +123,6 @@ fun AccountScreen(
             onOpenAdminPanel = onOpenAdminPanel,
             onOpenSaved = onOpenSaved,
             onOpenSettings = onOpenSettings,
-            onShareApp = onShareApp,
             onLogout = onLogout,
             onToast = onToast,
         )
@@ -280,7 +270,6 @@ private fun SignedInProfileView(
     onOpenAdminPanel: () -> Unit,
     onOpenSaved: () -> Unit,
     onOpenSettings: () -> Unit,
-    onShareApp: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -367,12 +356,6 @@ private fun SignedInProfileView(
           label = stringResource(R.string.action_settings),
           onClick = onOpenSettings,
           testTag = "account_settings_row",
-      )
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      AccountMenuRow(
-          icon = Icons.Rounded.Share,
-          label = stringResource(R.string.account_share_app),
-          onClick = onShareApp,
       )
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       AccountMenuRow(

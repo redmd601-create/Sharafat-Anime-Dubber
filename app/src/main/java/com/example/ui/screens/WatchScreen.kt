@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -88,7 +87,6 @@ fun WatchScreen(
     onSelectEpisode: (Int) -> Unit,
     onSelectSeason: (Int) -> Unit,
     onToggleSave: (animeId: Int, currentlySaved: Boolean) -> Unit,
-    onShareEpisode: (episodeId: Int, label: String) -> Unit,
     onReportProgress: (ContinueItem) -> Unit,
     onReportView: (Int) -> Unit,
     onDownloadEpisode: (DownloadEnqueueRequest) -> Unit,
@@ -288,7 +286,7 @@ fun WatchScreen(
           )
         }
 
-        // Action row: Download, Save, Share, Next episode.
+        // Action row: Download, Save, Next episode.
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -341,24 +339,6 @@ fun WatchScreen(
                 text = if (isSaved) stringResource(R.string.action_saved) else stringResource(R.string.action_save),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-
-          Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconButton(
-                onClick = { onShareEpisode(ep.id, "${anime.title} — Episode ${ep.number}") },
-                modifier = Modifier.testTag("watch_share_button"),
-            ) {
-              Icon(
-                  imageVector = Icons.Rounded.Share,
-                  contentDescription = stringResource(R.string.action_share),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Text(
-                text = stringResource(R.string.action_share),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
 

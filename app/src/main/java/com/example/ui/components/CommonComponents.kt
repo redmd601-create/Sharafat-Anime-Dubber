@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -89,8 +90,8 @@ import java.io.File
 
 enum class ImageSizePreset(val widthPx: Int, val heightPx: Int) {
   LOGO(128, 128),
-  POSTER(360, 540),
-  THUMB(400, 225),
+  POSTER(400, 600),
+  THUMB(440, 248),
   BANNER(960, 540),
 }
 
@@ -160,27 +161,39 @@ fun AnimeImage(
         }
       }
 
+  val shouldEnhance =
+      (resolvedData is String || resolvedData is File) && sizePreset != ImageSizePreset.LOGO
+
+  val transformation =
+      remember(shouldEnhance, sizePreset) {
+        if (shouldEnhance) ClaritySharpenTransformation(sizePreset.widthPx, sizePreset.heightPx) else null
+      }
+
   val cacheKey =
-      remember(resolvedData, sizePreset) {
+      remember(resolvedData, sizePreset, shouldEnhance) {
+        val tag = if (shouldEnhance) "c1" else "raw"
         when (resolvedData) {
-          is String -> "${sizePreset.name}:$resolvedData"
-          is File -> "${sizePreset.name}:${resolvedData.path}"
+          is String -> "${tag}:${sizePreset.name}:$resolvedData"
+          is File -> "${tag}:${sizePreset.name}:${resolvedData.path}"
           is Int -> "${sizePreset.name}:res:$resolvedData"
           else -> null
         }
       }
 
   val request =
-      remember(appContext, resolvedData, sizePreset, crossfade, cacheKey) {
+      remember(appContext, resolvedData, sizePreset, crossfade, cacheKey, transformation) {
         ImageRequest.Builder(appContext)
             .data(resolvedData)
             .size(sizePreset.widthPx, sizePreset.heightPx)
             .scale(Scale.FILL)
             .precision(Precision.INEXACT)
-            .allowHardware(true)
-            .allowRgb565(true)
+            .allowHardware(!shouldEnhance)
+            .allowRgb565(false)
             .crossfade(if (crossfade) 120 else 0)
             .apply {
+              if (transformation != null) {
+                transformations(transformation)
+              }
               if (cacheKey != null) {
                 memoryCacheKey(cacheKey)
               }
@@ -197,6 +210,7 @@ fun AnimeImage(
       contentDescription = contentDescription,
       modifier = modifier,
       contentScale = contentScale,
+      filterQuality = FilterQuality.High,
       placeholder = PlaceholderPainter,
       error = PlaceholderPainter,
       fallback = PlaceholderPainter,
