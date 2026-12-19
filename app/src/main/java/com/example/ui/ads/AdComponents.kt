@@ -54,11 +54,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material.icons.rounded.WorkspacePremium
@@ -108,6 +110,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AppConfig
 import com.example.R
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.viewmodel.AppViewModel
 import java.util.concurrent.ConcurrentHashMap
@@ -303,9 +306,17 @@ internal fun createSandboxedAdChromeClient(
       }
     }
 
+private sealed interface BrowserCheckState {
+  data object Idle : BrowserCheckState
+  data object WaitingInBrowser : BrowserCheckState
+  data class Failed(val elapsedSeconds: Long) : BrowserCheckState
+  data class Completed(val elapsedSeconds: Long) : BrowserCheckState
+}
+
 /**
- * Full-screen in-app browser interstitial for the Smartlink URL with a countdown and Skip button.
- * Initial HTTPS redirects stay inside the WebView; tapping the ad sends the user to Chrome.
+ * Full-screen in-app browser interstitial for the Smartlink URL with a 15-second check.
+ * Initial HTTPS redirects stay inside the WebView; when sent to the external browser, returning
+ * before 15 seconds fails the task while staying 15+ seconds completes it and notifies the user.
  */
 @Composable
 fun SmartlinkAdOverlay(
@@ -315,36 +326,44 @@ fun SmartlinkAdOverlay(
     onRefreshConnectivity: () -> Unit,
     onDismiss: () -> Unit,
     onCancel: () -> Unit,
+    onTaskCompleted: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val latestOnDismiss by rememberUpdatedState(onDismiss)
   val latestOnCancel by rememberUpdatedState(onCancel)
+  val latestOnTaskCompleted by rememberUpdatedState(onTaskCompleted)
   val latestSplashVisible by rememberUpdatedState(splashVisible)
   val latestIsOnline by rememberUpdatedState(isOnline)
   val bgArgb = MaterialTheme.colorScheme.background.toArgb()
 
-  var remainingSec by remember(ad.id) { mutableIntStateOf(ad.countdownSeconds.coerceAtLeast(0)) }
+  val requiredSeconds = ad.countdownSeconds.coerceAtLeast(1)
+  var remainingSec by remember(ad.id) { mutableIntStateOf(requiredSeconds) }
   var loadProgress by remember(ad.id) { mutableIntStateOf(0) }
   var isLoading by remember(ad.id) { mutableStateOf(isOnline) }
   var pageReady by remember(ad.id) { mutableStateOf(false) }
   var loadFailed by remember(ad.id) { mutableStateOf(false) }
   var rendererFailed by remember(ad.id) { mutableStateOf(false) }
-  var unlockedByClick by remember(ad.id) { mutableStateOf(false) }
+  var browserCheckState by remember(ad.id) { mutableStateOf<BrowserCheckState>(BrowserCheckState.Idle) }
+  var lastOpenedExternalUrl by remember(ad.id) { mutableStateOf(ad.url) }
   var retryKey by remember(ad.id) { mutableIntStateOf(0) }
   var isLifecycleResumed by remember(ad.id) {
     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
   }
 
   val webViewRef = remember(ad.id) { AtomicReference<WebView?>(null) }
-  val adClicked = remember(ad.id) { AtomicBoolean(false) }
+  val browserSentAtRealtimeMs = remember(ad.id) { AtomicLong(0L) }
+  val appLeftForBrowser = remember(ad.id) { AtomicBoolean(false) }
+  val completedNotified = remember(ad.id) { AtomicBoolean(false) }
   val dismissed = remember(ad.id) { AtomicBoolean(false) }
   val handlerToken = remember(ad.id) { Any() }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-  val canSkip = remainingSec <= 0 || unlockedByClick
-  val hasNetworkIssue = !isOnline || loadFailed || rendererFailed
+  val canSkip =
+      browserCheckState is BrowserCheckState.Completed ||
+          (browserCheckState is BrowserCheckState.Idle && remainingSec <= 0)
+  val hasNetworkIssue = browserCheckState is BrowserCheckState.Idle && (!isOnline || loadFailed || rendererFailed)
   val canCountDown =
       !splashVisible &&
           isOnline &&
@@ -352,7 +371,7 @@ fun SmartlinkAdOverlay(
           pageReady &&
           !loadFailed &&
           !rendererFailed &&
-          !unlockedByClick
+          browserCheckState is BrowserCheckState.Idle
 
   fun isValidRenderedAdUrl(url: String?): Boolean {
     return !url.isNullOrBlank() &&
@@ -363,8 +382,28 @@ fun SmartlinkAdOverlay(
     if (dismissed.compareAndSet(false, true)) latestOnDismiss()
   }
 
+  fun completeAndFinish() {
+    if (completedNotified.compareAndSet(false, true)) {
+      latestOnTaskCompleted()
+    }
+    finishOnce()
+  }
+
   fun cancelOnce() {
     if (dismissed.compareAndSet(false, true)) latestOnCancel()
+  }
+
+  fun launchBrowserForCheck(rawUrl: String?): Boolean {
+    val target = AdUrlPolicy.sanitizeExternalHttpUrl(rawUrl) ?: return false
+    runCatching { CookieManager.getInstance().flush() }
+    val opened = openInExternalBrowser(context, target)
+    if (opened) {
+      lastOpenedExternalUrl = target
+      browserSentAtRealtimeMs.set(SystemClock.elapsedRealtime())
+      appLeftForBrowser.set(false)
+      browserCheckState = BrowserCheckState.WaitingInBrowser
+    }
+    return opened
   }
 
   fun triggerRetry() {
@@ -372,6 +411,9 @@ fun SmartlinkAdOverlay(
     loadFailed = false
     rendererFailed = false
     pageReady = false
+    browserCheckState = BrowserCheckState.Idle
+    browserSentAtRealtimeMs.set(0L)
+    appLeftForBrowser.set(false)
     isLoading = latestIsOnline
     loadProgress = 5
     retryKey++
@@ -382,25 +424,27 @@ fun SmartlinkAdOverlay(
     if (!isOnline) {
       isLoading = false
       pageReady = false
-    } else if (!splashVisible && loadFailed && !rendererFailed) {
+    } else if (!splashVisible && loadFailed && !rendererFailed && browserCheckState is BrowserCheckState.Idle) {
       triggerRetry()
-    } else if (!splashVisible && !pageReady && !rendererFailed && !loadFailed) {
+    } else if (!splashVisible && !pageReady && !rendererFailed && !loadFailed && browserCheckState is BrowserCheckState.Idle) {
       isLoading = true
       loadProgress = 5
     }
   }
 
   // Fail over cleanly if a connection is stalled (e.g., Wi-Fi with no internet) so the screen never hangs forever.
-  LaunchedEffect(ad.id, retryKey, splashVisible, isOnline, pageReady, loadFailed, rendererFailed) {
-    if (splashVisible || !isOnline || pageReady || loadFailed || rendererFailed) return@LaunchedEffect
+  LaunchedEffect(ad.id, retryKey, splashVisible, isOnline, pageReady, loadFailed, rendererFailed, browserCheckState) {
+    if (splashVisible || !isOnline || pageReady || loadFailed || rendererFailed || browserCheckState !is BrowserCheckState.Idle) {
+      return@LaunchedEffect
+    }
     delay(15_000L)
-    if (!pageReady && !loadFailed && !rendererFailed && !unlockedByClick) {
+    if (!pageReady && !loadFailed && !rendererFailed && browserCheckState is BrowserCheckState.Idle) {
       loadFailed = true
       isLoading = false
     }
   }
 
-  // Tick the countdown only while the ad is visibly rendered, online, and in the foreground.
+  // Tick the in-app countdown only while the ad is visibly rendered, online, and in the foreground.
   LaunchedEffect(ad.id, canCountDown) {
     if (!canCountDown) return@LaunchedEffect
     while (remainingSec > 0) {
@@ -409,18 +453,41 @@ fun SmartlinkAdOverlay(
     }
   }
 
-  // Pause/resume WebView with lifecycle and dismiss automatically when returning from an ad click.
+  // Auto-proceed briefly after showing the Task Completed confirmation screen.
+  LaunchedEffect(ad.id, browserCheckState) {
+    if (browserCheckState is BrowserCheckState.Completed) {
+      delay(1_200L)
+      finishOnce()
+    }
+  }
+
+  // Pause/resume WebView with lifecycle and enforce the 15-second away-time check on browser return.
   DisposableEffect(lifecycleOwner, ad.id) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_PAUSE -> {
           isLifecycleResumed = false
+          if (browserSentAtRealtimeMs.get() > 0L) {
+            appLeftForBrowser.set(true)
+          }
           runCatching { webViewRef.get()?.onPause() }
         }
         Lifecycle.Event.ON_RESUME -> {
           isLifecycleResumed = true
           runCatching { webViewRef.get()?.onResume() }
-          if (adClicked.compareAndSet(true, false)) finishOnce()
+          val sentAt = browserSentAtRealtimeMs.get()
+          if (sentAt > 0L && appLeftForBrowser.compareAndSet(true, false)) {
+            browserSentAtRealtimeMs.set(0L)
+            val elapsedSec = ((SystemClock.elapsedRealtime() - sentAt) / 1000L).coerceAtLeast(0L)
+            if (elapsedSec >= requiredSeconds.toLong()) {
+              browserCheckState = BrowserCheckState.Completed(elapsedSec)
+              if (completedNotified.compareAndSet(false, true)) {
+                latestOnTaskCompleted()
+              }
+            } else {
+              browserCheckState = BrowserCheckState.Failed(elapsedSec)
+            }
+          }
         }
         else -> Unit
       }
@@ -434,8 +501,10 @@ fun SmartlinkAdOverlay(
 
   BackHandler(enabled = !splashVisible) {
     when {
-      canSkip -> finishOnce()
-      hasNetworkIssue -> cancelOnce()
+      canSkip -> completeAndFinish()
+      browserCheckState is BrowserCheckState.Failed ||
+          browserCheckState is BrowserCheckState.WaitingInBrowser ||
+          hasNetworkIssue -> cancelOnce()
     }
   }
 
@@ -475,6 +544,9 @@ fun SmartlinkAdOverlay(
         Text(
             text =
                 when {
+                  browserCheckState is BrowserCheckState.Completed -> stringResource(R.string.ad_task_completed_title)
+                  browserCheckState is BrowserCheckState.Failed -> stringResource(R.string.ad_task_failed_title)
+                  browserCheckState is BrowserCheckState.WaitingInBrowser -> stringResource(R.string.ad_browser_checking_title)
                   !isOnline -> stringResource(R.string.ad_paused_network)
                   loadFailed || rendererFailed -> stringResource(R.string.ad_waiting_network)
                   !pageReady -> stringResource(R.string.ad_loading)
@@ -482,8 +554,12 @@ fun SmartlinkAdOverlay(
                 },
             style = MaterialTheme.typography.labelMedium,
             color =
-                if (hasNetworkIssue) StatusWarning
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                when {
+                  browserCheckState is BrowserCheckState.Completed -> StatusSuccess
+                  browserCheckState is BrowserCheckState.Failed -> MaterialTheme.colorScheme.error
+                  browserCheckState is BrowserCheckState.WaitingInBrowser || hasNetworkIssue -> StatusWarning
+                  else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -491,7 +567,7 @@ fun SmartlinkAdOverlay(
       Spacer(Modifier.width(8.dp))
       if (canSkip) {
         Button(
-            onClick = ::finishOnce,
+            onClick = ::completeAndFinish,
             shape = SkipButtonShape,
             colors =
                 ButtonDefaults.buttonColors(
@@ -499,10 +575,10 @@ fun SmartlinkAdOverlay(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-            modifier = Modifier.height(48.dp).widthIn(min = 84.dp).testTag("ad_skip_button"),
+            modifier = Modifier.height(48.dp).widthIn(min = 96.dp).testTag("ad_skip_button"),
         ) {
           Text(
-              text = stringResource(R.string.ad_skip),
+              text = stringResource(R.string.ad_continue),
               style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
           )
           Spacer(Modifier.width(2.dp))
@@ -516,7 +592,9 @@ fun SmartlinkAdOverlay(
                 BorderStroke(
                     1.dp,
                     when {
-                      hasNetworkIssue -> StatusWarning.copy(alpha = 0.7f)
+                      browserCheckState is BrowserCheckState.Failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                      hasNetworkIssue || browserCheckState is BrowserCheckState.WaitingInBrowser ->
+                          StatusWarning.copy(alpha = 0.7f)
                       !canCountDown -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                       else -> MaterialTheme.colorScheme.outlineVariant
                     },
@@ -525,11 +603,17 @@ fun SmartlinkAdOverlay(
         ) {
           Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
             Text(
-                text = stringResource(R.string.ad_skip_in, remainingSec),
+                text =
+                    when (browserCheckState) {
+                      is BrowserCheckState.Failed -> stringResource(R.string.ad_task_failed_title)
+                      is BrowserCheckState.WaitingInBrowser -> "${requiredSeconds}s"
+                      else -> stringResource(R.string.ad_skip_in, remainingSec)
+                    },
                 style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
                 color =
                     when {
-                      hasNetworkIssue -> StatusWarning
+                      browserCheckState is BrowserCheckState.Failed -> MaterialTheme.colorScheme.error
+                      hasNetworkIssue || browserCheckState is BrowserCheckState.WaitingInBrowser -> StatusWarning
                       !canCountDown -> MaterialTheme.colorScheme.onSurfaceVariant
                       else -> MaterialTheme.colorScheme.onSurface
                     },
@@ -539,7 +623,21 @@ fun SmartlinkAdOverlay(
       }
     }
 
-    if (isOnline && isLoading && !loadFailed && !rendererFailed) {
+    // Compact rule strip explaining the 15s check and download-only app rule.
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().testTag("ad_rule_notice"),
+    ) {
+      Text(
+          text = stringResource(R.string.ad_rule_notice),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+      )
+    }
+
+    if (isOnline && isLoading && !loadFailed && !rendererFailed && browserCheckState is BrowserCheckState.Idle) {
       LinearProgressIndicator(
           progress = { loadProgress.coerceIn(5, 100) / 100f },
           modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -577,13 +675,7 @@ fun SmartlinkAdOverlay(
           lastExternalOpenMs.set(now)
           tapHandledByNav.set(true)
           cancelPendingFallback()
-          runCatching { CookieManager.getInstance().flush() }
-          val opened = openInExternalBrowser(context, target)
-          if (opened) {
-            adClicked.set(true)
-            unlockedByClick = true
-          }
-          return opened
+          return launchBrowserForCheck(target)
         }
 
         if (!splashVisible && !rendererFailed && isOnline) {
@@ -624,7 +716,11 @@ fun SmartlinkAdOverlay(
                           val fallbackUrl = hitUrl ?: runCatching { (v as? WebView)?.url }.getOrNull() ?: currentUrl.get()
                           cancelPendingFallback()
                           val runnable = Runnable {
-                            if (!isDestroyed.get() && !tapHandledByNav.get() && !latestSplashVisible) {
+                            if (!isDestroyed.get() &&
+                                !tapHandledByNav.get() &&
+                                !latestSplashVisible &&
+                                browserCheckState is BrowserCheckState.Idle
+                            ) {
                               triggerExternalOpen(fallbackUrl)
                             }
                           }
@@ -710,7 +806,7 @@ fun SmartlinkAdOverlay(
                         }
 
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                          if (request.isForMainFrame && !adClicked.get()) {
+                          if (request.isForMainFrame && browserCheckState is BrowserCheckState.Idle) {
                             mainFrameErrorSinceStart.set(true)
                             pageReady = false
                             loadFailed = true
@@ -723,7 +819,7 @@ fun SmartlinkAdOverlay(
                             request: WebResourceRequest,
                             errorResponse: WebResourceResponse,
                         ) {
-                          if (request.isForMainFrame && errorResponse.statusCode >= 400 && !adClicked.get()) {
+                          if (request.isForMainFrame && errorResponse.statusCode >= 400 && browserCheckState is BrowserCheckState.Idle) {
                             mainFrameErrorSinceStart.set(true)
                             pageReady = false
                             loadFailed = true
@@ -786,7 +882,7 @@ fun SmartlinkAdOverlay(
         }
 
         // Cover blank WebView while loading so users never see an empty black screen or tap blindly.
-        if (!splashVisible && isOnline && !pageReady && !loadFailed && !rendererFailed) {
+        if (!splashVisible && isOnline && !pageReady && !loadFailed && !rendererFailed && browserCheckState is BrowserCheckState.Idle) {
           Column(
               modifier =
                   Modifier.fillMaxSize()
@@ -808,6 +904,157 @@ fun SmartlinkAdOverlay(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+          }
+        }
+
+        // Strict 15-second browser check overlays: Waiting, Failed (<15s), and Completed (>=15s).
+        when (val check = browserCheckState) {
+          BrowserCheckState.Idle -> Unit
+          BrowserCheckState.WaitingInBrowser -> {
+            Column(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .pointerInput(Unit) {}
+                        .padding(28.dp)
+                        .testTag("ad_browser_checking_overlay"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                  imageVector = Icons.Rounded.Schedule,
+                  contentDescription = null,
+                  tint = StatusWarning,
+                  modifier = Modifier.size(48.dp),
+              )
+              Spacer(Modifier.height(14.dp))
+              Text(
+                  text = stringResource(R.string.ad_browser_checking_title),
+                  style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                  color = MaterialTheme.colorScheme.onBackground,
+                  textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(10.dp))
+              Text(
+                  text = stringResource(R.string.ad_browser_checking_desc, requiredSeconds),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(22.dp))
+              Button(
+                  onClick = { launchBrowserForCheck(lastOpenedExternalUrl) },
+                  shape = SkipButtonShape,
+                  modifier = Modifier.height(48.dp).testTag("ad_reopen_browser_button"),
+              ) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.ad_open_browser))
+              }
+              Spacer(Modifier.height(8.dp))
+              TextButton(
+                  onClick = ::cancelOnce,
+                  modifier = Modifier.height(48.dp).testTag("ad_checking_cancel_button"),
+              ) {
+                Text(stringResource(R.string.action_cancel))
+              }
+            }
+          }
+          is BrowserCheckState.Failed -> {
+            Column(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .pointerInput(Unit) {}
+                        .padding(28.dp)
+                        .testTag("ad_task_failed_overlay"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                  imageVector = Icons.Rounded.ErrorOutline,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.size(52.dp),
+              )
+              Spacer(Modifier.height(14.dp))
+              Text(
+                  text = stringResource(R.string.ad_task_failed_title),
+                  style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                  color = MaterialTheme.colorScheme.error,
+                  textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(10.dp))
+              Text(
+                  text = stringResource(R.string.ad_task_failed_desc, check.elapsedSeconds, requiredSeconds),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(24.dp))
+              Row(
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Button(
+                    onClick = { launchBrowserForCheck(lastOpenedExternalUrl) },
+                    shape = SkipButtonShape,
+                    modifier = Modifier.height(48.dp).testTag("ad_task_retry_browser_button"),
+                ) {
+                  Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(stringResource(R.string.ad_task_retry_browser))
+                }
+                OutlinedButton(
+                    onClick = ::cancelOnce,
+                    shape = SkipButtonShape,
+                    modifier = Modifier.height(48.dp).testTag("ad_task_failed_close_button"),
+                ) {
+                  Text(stringResource(R.string.action_close))
+                }
+              }
+            }
+          }
+          is BrowserCheckState.Completed -> {
+            Column(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .pointerInput(Unit) {}
+                        .padding(28.dp)
+                        .testTag("ad_task_completed_overlay"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = StatusSuccess,
+                  modifier = Modifier.size(56.dp),
+              )
+              Spacer(Modifier.height(14.dp))
+              Text(
+                  text = stringResource(R.string.ad_task_completed_title),
+                  style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                  color = StatusSuccess,
+                  textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(10.dp))
+              Text(
+                  text = stringResource(R.string.ad_task_completed_desc, check.elapsedSeconds),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+              )
+              Spacer(Modifier.height(22.dp))
+              Button(
+                  onClick = ::finishOnce,
+                  shape = SkipButtonShape,
+                  modifier = Modifier.height(48.dp).testTag("ad_task_completed_continue_button"),
+              ) {
+                Text(stringResource(R.string.ad_continue))
+              }
+            }
           }
         }
 
@@ -909,7 +1156,6 @@ fun SocialBarAdHost(
   val isAdBlocked by
       remember(appViewModel) { appViewModel.adBlockStatus.map { it.blocked }.distinctUntilChanged() }
           .collectAsStateWithLifecycle(initialValue = appViewModel.adBlockStatus.value.blocked)
-  val isPremiumActive by appViewModel.isPremiumActive.collectAsStateWithLifecycle()
 
   var dismissed by remember { mutableStateOf(false) }
   var showCount by remember { mutableIntStateOf(0) }
@@ -919,7 +1165,7 @@ fun SocialBarAdHost(
   var measuredHeightDp by remember { mutableIntStateOf(96) }
 
   val isActiveForSocialBar =
-      !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen && !isPremiumActive
+      !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen
 
   // Wait for genuine active browsing (60s first time, 4m cooldown after close, max 4 times per session)
   // so users are never bombarded right on app launch.
@@ -928,14 +1174,14 @@ fun SocialBarAdHost(
     if (everAllowed && !dismissed) return@LaunchedEffect
     val waitMs = if (!everAllowed) SOCIAL_BAR_INITIAL_DELAY_MS else SOCIAL_BAR_REPEAT_COOLDOWN_MS
     delay(waitMs)
-    if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen && !isPremiumActive) {
+    if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen) {
       dismissed = false
       hasContent = false
       everAllowed = true
       showCount++
     }
   }
-  if (!everAllowed || dismissed || rendererFailed || isPremiumActive) return
+  if (!everAllowed || dismissed || rendererFailed) return
 
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -944,7 +1190,7 @@ fun SocialBarAdHost(
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
   val handlerToken = remember { Any() }
 
-  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked || isPremiumActive
+  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked
   val latestShouldPause by rememberUpdatedState(shouldPause)
   val shouldBeVisible = !shouldPause && hasContent
 

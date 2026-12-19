@@ -92,21 +92,20 @@ fun BannerAdHost(
   val isAdBlocked by
       remember(appViewModel) { appViewModel.adBlockStatus.map { it.blocked }.distinctUntilChanged() }
           .collectAsStateWithLifecycle(initialValue = appViewModel.adBlockStatus.value.blocked)
-  val isPremiumActive by appViewModel.isPremiumActive.collectAsStateWithLifecycle()
 
   var everAllowed by remember { mutableStateOf(false) }
   var rendererFailed by remember { mutableStateOf(false) }
   var lastLoadedMs by remember { mutableLongStateOf(0L) }
 
-  LaunchedEffect(rendererFailed, isOnline, showSplash, hasActiveAd, isAdBlocked, isPremiumActive) {
-    if (!everAllowed && !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isPremiumActive) {
+  LaunchedEffect(rendererFailed, isOnline, showSplash, hasActiveAd, isAdBlocked) {
+    if (!everAllowed && !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked) {
       delay(600L)
-      if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isPremiumActive) {
+      if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked) {
         everAllowed = true
       }
     }
   }
-  if (!everAllowed || rendererFailed || isPremiumActive) return
+  if (!everAllowed || rendererFailed) return
 
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -115,7 +114,7 @@ fun BannerAdHost(
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
   val handlerToken = remember { Any() }
 
-  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked || isPremiumActive
+  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked
   val latestShouldPause by rememberUpdatedState(shouldPause)
   val shouldShow = !shouldPause
 

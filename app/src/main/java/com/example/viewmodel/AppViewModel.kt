@@ -5,11 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AppConfig
 import com.example.AppContainer
-import com.example.data.GuideLanguage
-import com.example.data.PointTaskResult
-import com.example.data.PremiumPlan
-import com.example.data.PremiumPlans
-import com.example.data.PremiumState
 import com.example.data.ReleaseAlertState
 import com.example.data.compareSemver
 import com.example.data.download.DownloadEnqueueRequest
@@ -86,15 +81,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private val _pendingAdChoice = MutableStateFlow<AdChoiceRequest?>(null)
   val pendingAdChoice: StateFlow<AdChoiceRequest?> = _pendingAdChoice.asStateFlow()
 
-  private val _showLoginForPremium = MutableStateFlow(false)
-  val showLoginForPremium: StateFlow<Boolean> = _showLoginForPremium.asStateFlow()
-
-  private val _premiumState = MutableStateFlow(PremiumState())
-  val premiumState: StateFlow<PremiumState> = _premiumState.asStateFlow()
-
-  private val _isPremiumActive = MutableStateFlow(false)
-  val isPremiumActive: StateFlow<Boolean> = _isPremiumActive.asStateFlow()
-
   private val _hostBlocked = MutableStateFlow(false)
   val hostBlocked: StateFlow<Boolean> = _hostBlocked.asStateFlow()
 
@@ -151,9 +137,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   private var adSeq = 0L
   private var adUnlockedWatchEpisodeId: Int? = null
   private var adBlockCheckJob: Job? = null
-  private var premiumTickerJob: Job? = null
-  private var appLeftSinceTaskStart = false
-  private var verifyingPointTask = false
 
   init {
     viewModelScope.launch {
@@ -233,16 +216,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
       user.collectLatest { current ->
         refreshContinueWatching()
         if (current != null) {
-          val state = prefs.getPremiumState(current.id.toString())
-          _premiumState.value = state
-          appLeftSinceTaskStart = state.pendingTaskStartMs > 0L
-          updatePremiumActiveAndTicker(state.premiumUntilMs)
           refreshSaved()
         } else {
-          val lang = prefs.getGuideLanguage()
-          _premiumState.value = PremiumState(guideLanguage = lang)
-          appLeftSinceTaskStart = false
-          updatePremiumActiveAndTicker(0L)
           _savedItems.value = emptyList()
           _savedIds.value = emptySet()
           _savedError.value = null
@@ -253,8 +228,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
   fun onAppResumed() {
     container.connectivity.refresh()
-    refreshPremiumActiveFlag()
-    verifyPendingPointTask()
     scheduleAdBlockCheck(debounceMs = 0L, showSpinner = _adBlockStatus.value.blocked)
     if (!setupRequired && networkState.value.isOnline) {
       val now = System.currentTimeMillis()
@@ -273,9 +246,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   }
 
   fun onAppBackgrounded() {
-    if (_premiumState.value.pendingTaskStartMs > 0L) {
-      appLeftSinceTaskStart = true
-    }
     // Keep the current watch-session unlock if the user tapped the active ad to view it in Chrome.
     if (_activeAd.value == null) {
       adUnlockedWatchEpisodeId = null
@@ -366,122 +336,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   fun onNotificationPermissionGranted() {
     if (!setupRequired && networkState.value.isOnline) {
       viewModelScope.launch { checkNewEpisodes(notify = true) }
-    }
-  }
-
-  private fun updatePremiumActiveAndTicker(premiumUntilMs: Long) {
-    premiumTickerJob?.cancel()
-    val now = System.currentTimeMillis()
-    val active = premiumUntilMs > now
-    _isPremiumActive.value = active
-    if (active) {
-      premiumTickerJob =
-          viewModelScope.launch {
-            while (true) {
-              val remaining = premiumUntilMs - System.currentTimeMillis()
-              if (remaining <= 0L) {
-                _isPremiumActive.value = false
-                break
-              }
-              delay(minOf(remaining, 30_000L).coerceAtLeast(1_000L))
-            }
-          }
-    }
-  }
-
-  fun refreshPremiumActiveFlag() {
-    val active = _premiumState.value.isActive()
-    if (_isPremiumActive.value != active) {
-      _isPremiumActive.value = active
-    }
-  }
-
-  fun setGuideLanguage(language: GuideLanguage) {
-    _premiumState.value = _premiumState.value.copy(guideLanguage = language)
-    viewModelScope.launch { prefs.setGuideLanguage(language) }
-  }
-
-  fun startPointTask(): String? {
-    val currentUser = user.value
-    if (currentUser == null) {
-      _showLoginForPremium.value = true
-      return null
-    }
-    val url = AppConfig.AD_SMARTLINK_URL.trim()
-    if (url.isBlank()) {
-      _messages.tryEmit("Task link is not available right now.")
-      return null
-    }
-    val now = System.currentTimeMillis()
-    appLeftSinceTaskStart = false
-    _premiumState.value =
-        _premiumState.value.copy(
-            pendingTaskStartMs = now,
-            lastTaskResult = PointTaskResult.None,
-        )
-    viewModelScope.launch { prefs.setPendingTaskStart(currentUser.id.toString(), now) }
-    return url
-  }
-
-  fun cancelPendingPointTaskIfNotLeft() {
-    val currentUser = user.value ?: return
-    if (!appLeftSinceTaskStart && _premiumState.value.pendingTaskStartMs > 0L) {
-      _premiumState.value = _premiumState.value.copy(pendingTaskStartMs = 0L)
-      viewModelScope.launch { prefs.setPendingTaskStart(currentUser.id.toString(), 0L) }
-    }
-  }
-
-  fun verifyPendingPointTask() {
-    if (verifyingPointTask) return
-    val currentUser = user.value ?: return
-    val userId = currentUser.id.toString()
-    verifyingPointTask = true
-    viewModelScope.launch {
-      try {
-        val inMemStart = _premiumState.value.pendingTaskStartMs
-        val startMs = if (inMemStart > 0L) inMemStart else prefs.getPremiumState(userId).pendingTaskStartMs
-        if (startMs <= 0L) return@launch
-        val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).coerceAtLeast(0L)
-        if (!appLeftSinceTaskStart && elapsedSec < PremiumPlans.REQUIRED_TASK_SECONDS) return@launch
-        appLeftSinceTaskStart = false
-        if (elapsedSec >= PremiumPlans.REQUIRED_TASK_SECONDS) {
-          val updated = prefs.completePointTask(userId, PremiumPlans.POINTS_PER_TASK)
-          _premiumState.value = updated.copy(lastTaskResult = PointTaskResult.Completed)
-          _messages.tryEmit("+${PremiumPlans.POINTS_PER_TASK} Point collected!")
-        } else {
-          prefs.setPendingTaskStart(userId, 0L)
-          _premiumState.value =
-              _premiumState.value.copy(
-                  pendingTaskStartMs = 0L,
-                  lastTaskResult = PointTaskResult.FailedTooEarly(elapsedSec),
-              )
-        }
-      } finally {
-        verifyingPointTask = false
-      }
-    }
-  }
-
-  fun clearLastTaskResult() {
-    _premiumState.value = _premiumState.value.copy(lastTaskResult = PointTaskResult.None)
-  }
-
-  fun redeemPremiumPlan(plan: PremiumPlan) {
-    val currentUser = user.value
-    if (currentUser == null) {
-      _showLoginForPremium.value = true
-      return
-    }
-    viewModelScope.launch {
-      val updated = prefs.redeemPremium(currentUser.id.toString(), plan)
-      if (updated == null) {
-        _messages.tryEmit("Not enough points for ${plan.shortDuration} Premium.")
-        return@launch
-      }
-      _premiumState.value = updated.copy(lastTaskResult = _premiumState.value.lastTaskResult)
-      updatePremiumActiveAndTicker(updated.premiumUntilMs)
-      _pendingAdChoice.value = null
-      _messages.tryEmit("${plan.shortDuration} Premium activated! Ads are now turned off.")
     }
   }
 
@@ -602,7 +456,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
       else -> Unit
     }
     val unlocked = fromWatchScreen && adUnlockedWatchEpisodeId == req.episodeId
-    if (unlocked || isPremiumActive.value || setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+    if (unlocked || setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
       enqueueDownload(req)
     } else {
       showEpisodeAdThen(forWatchEpisodeId = null) { enqueueDownload(req) }
@@ -617,7 +471,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
               map[req.episodeId]?.status !in
                   setOf(DownloadStatus.DONE, DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.PAUSED)
         }
-    if (!hasNew || isPremiumActive.value || setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+    if (!hasNew || setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
       enqueueSeason(requests)
     } else {
       showEpisodeAdThen(forWatchEpisodeId = null) { enqueueSeason(requests) }
@@ -647,7 +501,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   }
 
   fun showEpisodeAdThen(forWatchEpisodeId: Int? = null, onContinue: () -> Unit) {
-    if (setupRequired || !networkState.value.isOnline || isPremiumActive.value || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+    if (setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
       if (forWatchEpisodeId != null) adUnlockedWatchEpisodeId = null
       onContinue()
       return
@@ -663,7 +517,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
   }
 
   private fun launchSmartlinkInterstitial(forWatchEpisodeId: Int?, onContinue: () -> Unit) {
-    if (setupRequired || !networkState.value.isOnline || isPremiumActive.value || AppConfig.AD_SMARTLINK_URL.isBlank()) {
+    if (setupRequired || !networkState.value.isOnline || AppConfig.AD_SMARTLINK_URL.isBlank()) {
       onContinue()
       return
     }
@@ -697,19 +551,11 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
   fun chooseGetPremium() {
     _pendingAdChoice.value = null
-    if (user.value == null) {
-      _showLoginForPremium.value = true
-    } else {
-      _openPremiumEvents.tryEmit(Unit)
-    }
+    _openPremiumEvents.tryEmit(Unit)
   }
 
   fun dismissAdChoice() {
     _pendingAdChoice.value = null
-  }
-
-  fun dismissLoginForPremium() {
-    _showLoginForPremium.value = false
   }
 
   fun refreshConnectivity() {

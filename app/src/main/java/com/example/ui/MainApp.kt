@@ -107,10 +107,8 @@ import com.example.model.SiteConfig
 import com.example.ui.ads.AdOrPremiumDialog
 import com.example.ui.ads.AdUrlPolicy
 import com.example.ui.ads.BannerAdHost
-import com.example.ui.ads.LoginRequiredForPremiumDialog
 import com.example.ui.ads.SmartlinkAdOverlay
 import com.example.ui.ads.SocialBarAdHost
-import com.example.ui.ads.openInExternalBrowser
 import com.example.ui.components.AdBlockGateScreen
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.HostBlockedScreen
@@ -559,13 +557,6 @@ fun MainApp(
                 composable(Routes.ACCOUNT) {
                   val user by appViewModel.user.collectAsStateWithLifecycle()
                   val authState by accountVm.authState.collectAsStateWithLifecycle()
-                  val premiumState by appViewModel.premiumState.collectAsStateWithLifecycle()
-                  val premiumSummary =
-                      if (premiumState.isActive()) {
-                        "Active • ${premiumState.formatRemaining()} • ${premiumState.points} pts"
-                      } else {
-                        "${premiumState.points} pts • Tap to collect or redeem"
-                      }
                   AccountScreen(
                       user = user,
                       authState = authState,
@@ -577,48 +568,15 @@ fun MainApp(
                       onOpenAdminPanel = { openExternalUrl(AppConfig.adminPanelUrl()) },
                       onOpenSaved = { navigateToTab(Routes.SAVED) },
                       onOpenPremium = { navController.navigate(Routes.PREMIUM) { launchSingleTop = true } },
-                      premiumSummary = premiumSummary,
+                      premiumSummary = stringResource(R.string.coming_soon),
                       onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                       onLogout = { accountVm.logout() },
                       onToast = { appViewModel.emitMessage(it) },
                   )
                 }
 
-                composable(Routes.PREMIUM) { entry ->
-                  val user by appViewModel.user.collectAsStateWithLifecycle()
-                  val premiumState by appViewModel.premiumState.collectAsStateWithLifecycle()
-                  LaunchedEffect(user) {
-                    if (user == null) {
-                      navigateToTab(Routes.ACCOUNT)
-                    }
-                  }
-                  DisposableEffect(entry.lifecycle) {
-                    val observer = LifecycleEventObserver { _, event ->
-                      if (event == Lifecycle.Event.ON_RESUME) {
-                        appViewModel.refreshPremiumActiveFlag()
-                        appViewModel.verifyPendingPointTask()
-                      }
-                    }
-                    entry.lifecycle.addObserver(observer)
-                    onDispose { entry.lifecycle.removeObserver(observer) }
-                  }
-                  PremiumScreen(
-                      state = premiumState,
-                      onBack = ::safePopBack,
-                      onStartPointTask = {
-                        val taskUrl = appViewModel.startPointTask()
-                        if (taskUrl != null) {
-                          val opened = openInExternalBrowser(context, taskUrl)
-                          if (!opened) {
-                            appViewModel.cancelPendingPointTaskIfNotLeft()
-                            appViewModel.emitMessage("Could not open browser")
-                          }
-                        }
-                      },
-                      onSelectLanguage = { appViewModel.setGuideLanguage(it) },
-                      onRedeemPlan = { appViewModel.redeemPremiumPlan(it) },
-                      onDismissTaskResult = { appViewModel.clearLastTaskResult() },
-                  )
+                composable(Routes.PREMIUM) {
+                  PremiumScreen(onBack = ::safePopBack)
                 }
 
                 composable(Routes.SEARCH) { entry ->
@@ -866,7 +824,6 @@ fun MainApp(
       GlobalOverlayHost(
           appViewModel = appViewModel,
           onOpenExternalUrl = ::openExternalUrl,
-          onGoLogin = { navigateToTab(Routes.ACCOUNT) },
       )
     }
   }
@@ -1039,14 +996,12 @@ private fun MainNavRail(
 private fun GlobalOverlayHost(
     appViewModel: AppViewModel,
     onOpenExternalUrl: (String) -> Unit,
-    onGoLogin: () -> Unit,
 ) {
   val context = LocalContext.current
   val pendingUpdate by appViewModel.pendingUpdate.collectAsStateWithLifecycle()
   val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
   val activeAd by appViewModel.activeAd.collectAsStateWithLifecycle()
   val pendingAdChoice by appViewModel.pendingAdChoice.collectAsStateWithLifecycle()
-  val showLoginForPremium by appViewModel.showLoginForPremium.collectAsStateWithLifecycle()
   val adBlockStatus by appViewModel.adBlockStatus.collectAsStateWithLifecycle()
   val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
   val isOnline by
@@ -1094,7 +1049,7 @@ private fun GlobalOverlayHost(
     }
   }
 
-  // Choice dialog before playing or downloading a video (when Premium is not active).
+  // Choice dialog before playing or downloading a video.
   if (!showSplash && !adBlockStatus.blocked && activeAd == null) {
     pendingAdChoice?.let {
       AdOrPremiumDialog(
@@ -1105,17 +1060,7 @@ private fun GlobalOverlayHost(
     }
   }
 
-  if (!showSplash && !adBlockStatus.blocked && showLoginForPremium) {
-    LoginRequiredForPremiumDialog(
-        onGoLogin = {
-          appViewModel.dismissLoginForPremium()
-          onGoLogin()
-        },
-        onDismiss = { appViewModel.dismissLoginForPremium() },
-    )
-  }
-
-  // Full-screen in-app ad browser shown after choosing "Watch Ad".
+  // Full-screen in-app ad browser shown after choosing "Watch Ad" (15s check enforced).
   if (!adBlockStatus.blocked) {
     activeAd?.let { ad ->
       SmartlinkAdOverlay(
@@ -1125,6 +1070,9 @@ private fun GlobalOverlayHost(
           onRefreshConnectivity = { appViewModel.refreshConnectivity() },
           onDismiss = { appViewModel.dismissActiveAd() },
           onCancel = { appViewModel.cancelActiveAd() },
+          onTaskCompleted = {
+            appViewModel.emitMessage(context.getString(R.string.ad_task_completed_toast))
+          },
       )
     }
   }

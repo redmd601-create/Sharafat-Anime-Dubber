@@ -31,7 +31,7 @@ object AppConfig {
   const val AD_BANNER_WIDTH: Int = 728
   const val AD_BANNER_HEIGHT: Int = 90
   const val AD_LAUNCH_SECONDS: Int = 8
-  const val AD_EPISODE_SECONDS: Int = 5
+  const val AD_EPISODE_SECONDS: Int = 15
 
   val DOWNLOAD_CHECK_HOST_REGEX: Regex =
       Regex(
