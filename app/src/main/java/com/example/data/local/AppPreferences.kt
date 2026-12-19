@@ -47,6 +47,7 @@ class AppPreferences(context: Context) {
     val UPDATE_DISMISSED_AT = longPreferencesKey("update_dismissed_at")
     val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     val GUEST_CONTINUE = stringPreferencesKey("guest_continue")
+    val HIDDEN_CONTINUE_MAP = stringPreferencesKey("hidden_continue_map")
     val NOTIFICATION_ASKED = booleanPreferencesKey("notification_asked")
   }
 
@@ -248,6 +249,79 @@ class AppPreferences(context: Context) {
       val updated = (listOf(stamped) + current.filterNot { it.animeId == item.animeId })
           .take(AppConfig.MAX_GUEST_CONTINUE)
       prefs[Keys.GUEST_CONTINUE] = JsonParsers.serializeContinueList(updated)
+      // Watching this anime again restores it to Continue Watching even if it was previously cleared.
+      val hidden = parseHiddenMap(prefs[Keys.HIDDEN_CONTINUE_MAP])
+      if (hidden.remove(item.animeId.toString()) != null) {
+        prefs[Keys.HIDDEN_CONTINUE_MAP] = encodeHiddenMap(hidden)
+      }
     }
+  }
+
+  suspend fun getHiddenContinueMap(): Map<String, String> =
+      parseHiddenMap(dataStore.data.first()[Keys.HIDDEN_CONTINUE_MAP])
+
+  suspend fun hideAndRemoveContinueItems(items: List<ContinueItem>) {
+    if (items.isEmpty()) return
+    val animeIds = items.map { it.animeId }.toHashSet()
+    dataStore.edit { prefs ->
+      val current =
+          prefs[Keys.GUEST_CONTINUE]?.let {
+            try {
+              JsonParsers.parseContinueArray(JSONArray(it))
+            } catch (_: Exception) {
+              emptyList()
+            }
+          } ?: emptyList()
+      val filtered = current.filterNot { animeIds.contains(it.animeId) }
+      prefs[Keys.GUEST_CONTINUE] = JsonParsers.serializeContinueList(filtered)
+
+      val hidden = parseHiddenMap(prefs[Keys.HIDDEN_CONTINUE_MAP])
+      items.forEach { item -> hidden[item.animeId.toString()] = continueSignature(item) }
+      prefs[Keys.HIDDEN_CONTINUE_MAP] = encodeHiddenMap(hidden)
+    }
+  }
+
+  suspend fun clearAllGuestContinueAndHide(items: List<ContinueItem>) {
+    dataStore.edit { prefs ->
+      val currentGuest =
+          prefs[Keys.GUEST_CONTINUE]?.let {
+            try {
+              JsonParsers.parseContinueArray(JSONArray(it))
+            } catch (_: Exception) {
+              emptyList()
+            }
+          } ?: emptyList()
+      prefs.remove(Keys.GUEST_CONTINUE)
+      val hidden = parseHiddenMap(prefs[Keys.HIDDEN_CONTINUE_MAP])
+      (currentGuest + items).forEach { item ->
+        hidden[item.animeId.toString()] = continueSignature(item)
+      }
+      prefs[Keys.HIDDEN_CONTINUE_MAP] = encodeHiddenMap(hidden)
+    }
+  }
+
+  private fun parseHiddenMap(raw: String?): MutableMap<String, String> {
+    if (raw.isNullOrBlank()) return mutableMapOf()
+    return runCatching {
+      val obj = JSONObject(raw)
+      val out = mutableMapOf<String, String>()
+      val keys = obj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val v = obj.optString(k, "")
+        if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+      }
+      out
+    }.getOrDefault(mutableMapOf())
+  }
+
+  private fun encodeHiddenMap(map: Map<String, String>): String {
+    val obj = JSONObject()
+    map.forEach { (k, v) -> obj.put(k, v) }
+    return obj.toString()
+  }
+
+  companion object {
+    fun continueSignature(item: ContinueItem): String = "${item.episodeId}:${item.position}"
   }
 }

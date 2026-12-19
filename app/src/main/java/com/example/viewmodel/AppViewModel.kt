@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AppConfig
 import com.example.AppContainer
+import com.example.data.ReleaseAlertState
 import com.example.data.compareSemver
 import com.example.data.download.DownloadEnqueueRequest
 import com.example.data.network.AdBlockStatus
@@ -176,6 +177,16 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
       }
     }
 
+    // Periodic foreground check so newly uploaded anime/episodes notify promptly even while browsing.
+    viewModelScope.launch {
+      while (true) {
+        delay(5L * 60L * 1000L)
+        if (!setupRequired && networkState.value.isOnline && !_adBlockStatus.value.blocked) {
+          checkNewEpisodes(notify = true)
+        }
+      }
+    }
+
     viewModelScope.launch {
       container.unauthorizedEvents.collect {
         _savedItems.value = emptyList()
@@ -307,9 +318,39 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     }
   }
 
+  fun getReleaseAlertState(): ReleaseAlertState = container.notifications.getReleaseAlertState()
+
+  fun onNotificationPermissionGranted() {
+    if (!setupRequired && networkState.value.isOnline) {
+      viewModelScope.launch { checkNewEpisodes(notify = true) }
+    }
+  }
+
   fun refreshContinueWatching() {
     viewModelScope.launch {
       _continueWatching.value = runCatching { repo.getContinueWatching() }.getOrElse { prefs.getGuestContinue() }
+    }
+  }
+
+  fun removeContinueItems(items: List<ContinueItem>) {
+    if (items.isEmpty()) return
+    val removedAnimeIds = items.map { it.animeId }.toHashSet()
+    _continueWatching.value = _continueWatching.value.filterNot { removedAnimeIds.contains(it.animeId) }
+    viewModelScope.launch {
+      repo.removeContinueItems(items)
+      val msg =
+          if (items.size == 1) "Removed from Continue Watching"
+          else "Removed ${items.size} from Continue Watching"
+      _messages.tryEmit(msg)
+    }
+  }
+
+  fun clearAllContinueWatching() {
+    val snapshot = _continueWatching.value
+    _continueWatching.value = emptyList()
+    viewModelScope.launch {
+      repo.clearAllContinueWatching(snapshot)
+      _messages.tryEmit("Continue Watching cleared")
     }
   }
 

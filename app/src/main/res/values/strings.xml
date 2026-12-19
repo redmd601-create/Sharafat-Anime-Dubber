@@ -163,8 +163,24 @@
     <string name="settings_clear_cache">Clear cache</string>
     <string name="settings_clear_cache_desc">Remove cached pages and images (keeps downloads)</string>
     <string name="settings_cache_cleared">Cache cleared</string>
+    <string name="settings_clear_history">Clear Continue Watching</string>
+    <string name="settings_clear_history_desc">%1$d items saved on this device</string>
+    <string name="settings_clear_history_empty">No watching history to clear</string>
+    <string name="settings_clear_history_confirm">Remove all videos from Continue Watching? This clears them from this device until you watch them again.</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_on">Pop-up alerts on for new releases</string>
+    <string name="settings_notifications_muted">Pop-up banners muted — tap to turn on</string>
+    <string name="settings_notifications_off">Off — tap to allow new release alerts</string>
     <string name="settings_version">App version</string>
     <string name="settings_version_hint">Long-press for diagnostics</string>
+
+    <!-- Continue Watching -->
+    <string name="action_clear_all">Clear all</string>
+    <string name="action_select_all">Select all</string>
+    <string name="cw_selected_count">%1$d selected</string>
+    <string name="cw_removed_single">Removed from Continue Watching</string>
+    <string name="cw_removed_multi">Removed %1$d from Continue Watching</string>
+    <string name="cw_cleared_all">Continue Watching cleared</string>
 
     <!-- Diagnostics -->
     <string name="diagnostics_title">Diagnostics</string>
@@ -180,7 +196,8 @@
 
     <!-- Notifications -->
     <string name="notif_channel_downloads">Downloads</string>
-    <string name="notif_channel_episodes">New Episodes</string>
+    <string name="notif_channel_episodes">New Releases</string>
+    <string name="notif_channel_episodes_desc">Pop-up alerts when new anime or episodes are uploaded</string>
     <string name="notif_download_progress_title">Downloading %1$s • Ep %2$d</string>
     <string name="notif_download_progress_text">%1$d%% • %2$s / %3$s • %4$s left</string>
     <string name="notif_download_progress_indeterminate">%1$s downloaded…</string>

@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
+    NewReleaseJobService.schedule(applicationContext)
     appViewModel.onAppBackgrounded()
   }
 

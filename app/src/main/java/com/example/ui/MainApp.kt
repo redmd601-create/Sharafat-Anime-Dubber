@@ -218,7 +218,13 @@ fun MainApp(
     val startDestination = remember { if (appViewModel.initialOffline) Routes.DOWNLOADS else Routes.HOME }
 
     // Runtime notification permission request (Android 13+) after launch and on first download.
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val notifLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+          if (granted) {
+            com.example.data.NewReleaseJobService.schedule(context, forceReschedule = true)
+            appViewModel.onNotificationPermissionGranted()
+          }
+        }
     LaunchedEffect(Unit) {
       appViewModel.requestNotifPermission.collect {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -479,6 +485,8 @@ fun MainApp(
                       onOpenExternalLink = ::openExternalUrl,
                       onOpenExplore = ::openExploreWith,
                       onOpenDownloads = { navigateToTab(Routes.DOWNLOADS) },
+                      onRemoveContinueItems = { appViewModel.removeContinueItems(it) },
+                      onClearAllContinue = { appViewModel.clearAllContinueWatching() },
                   )
                 }
 
@@ -740,13 +748,41 @@ fun MainApp(
                 composable(Routes.SETTINGS) {
                   val wifiOnly by appViewModel.wifiOnly.collectAsStateWithLifecycle()
                   val totalStorageBytes by appViewModel.totalStorageBytes.collectAsStateWithLifecycle()
+                  val continueWatching by appViewModel.continueWatching.collectAsStateWithLifecycle()
+                  var alertState by remember { mutableStateOf(appViewModel.getReleaseAlertState()) }
+                  LaunchedEffect(Unit) {
+                    alertState = appViewModel.getReleaseAlertState()
+                  }
+                  androidx.compose.runtime.DisposableEffect(context) {
+                    val owner = context.findActivity() as? androidx.lifecycle.LifecycleOwner
+                    val obs =
+                        androidx.lifecycle.LifecycleEventObserver { _, event ->
+                          if (event == Lifecycle.Event.ON_RESUME) {
+                            alertState = appViewModel.getReleaseAlertState()
+                          }
+                        }
+                    owner?.lifecycle?.addObserver(obs)
+                    onDispose { owner?.lifecycle?.removeObserver(obs) }
+                  }
                   SettingsScreen(
                       wifiOnly = wifiOnly,
                       totalStorageBytes = totalStorageBytes,
+                      continueCount = continueWatching.size,
+                      releaseAlertState = alertState,
                       onBack = ::safePopBack,
                       onToggleWifiOnly = { appViewModel.setWifiOnly(it) },
                       onDeleteAllDownloads = { appViewModel.deleteAllDownloads() },
                       onClearCache = { appViewModel.clearCache() },
+                      onClearContinueWatching = { appViewModel.clearAllContinueWatching() },
+                      onOpenNotificationSettings = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !container.notifications.hasPermission()
+                        ) {
+                          notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                          container.notifications.openNotificationSettings(context)
+                        }
+                      },
                       onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) { launchSingleTop = true } },
                   )
                 }

@@ -271,16 +271,34 @@ class AnimeRepository(
   suspend fun getContinueWatching(): List<ContinueItem> =
       withContext(Dispatchers.IO) {
         val token = preferences.getToken()
-        if (!token.isNullOrBlank()) {
-          try {
-            val raw = network.get("continue")
-            JsonParsers.parseContinueList(raw)
-          } catch (_: Exception) {
-            preferences.getGuestContinue()
+        val rawList =
+            if (!token.isNullOrBlank()) {
+              try {
+                val raw = network.get("continue")
+                JsonParsers.parseContinueList(raw)
+              } catch (_: Exception) {
+                preferences.getGuestContinue()
+              }
+            } else {
+              preferences.getGuestContinue()
+            }
+        val hidden = preferences.getHiddenContinueMap()
+        if (hidden.isEmpty()) rawList
+        else {
+          rawList.filterNot { item ->
+            hidden[item.animeId.toString()] == AppPreferences.continueSignature(item)
           }
-        } else {
-          preferences.getGuestContinue()
         }
+      }
+
+  suspend fun removeContinueItems(items: List<ContinueItem>) =
+      withContext(Dispatchers.IO) {
+        preferences.hideAndRemoveContinueItems(items)
+      }
+
+  suspend fun clearAllContinueWatching(currentItems: List<ContinueItem>) =
+      withContext(Dispatchers.IO) {
+        preferences.clearAllGuestContinueAndHide(currentItems)
       }
 
   suspend fun getSaved(): SavedData =

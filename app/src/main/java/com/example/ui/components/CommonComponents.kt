@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
@@ -50,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,8 +61,10 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -226,6 +232,8 @@ fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
   Row(
       modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -249,7 +257,19 @@ fun SectionHeader(
           overflow = TextOverflow.Ellipsis,
       )
     }
-    if (onSeeAll != null) {
+    if (onAction != null && !actionLabel.isNullOrBlank()) {
+      TextButton(
+          onClick = onAction,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier.testTag("action_${title.lowercase().replace(' ', '_')}"),
+      ) {
+        Text(
+            text = actionLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+      }
+    } else if (onSeeAll != null) {
       TextButton(
           onClick = onSeeAll,
           contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -518,18 +538,32 @@ fun TrendingRankCard(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContinueWatchingCard(
     item: ContinueItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
+  val haptics = LocalHapticFeedback.current
   Column(
       modifier =
           modifier
               .width(210.dp)
               .clip(CardTopClipShape)
-              .clickable(onClick = onClick)
+              .combinedClickable(
+                  onClick = onClick,
+                  onLongClick =
+                      onLongClick?.let { handler ->
+                        {
+                          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                          handler()
+                        }
+                      },
+              )
               .padding(bottom = 2.dp)
               .testTag("continue_card_${item.episodeId}"),
   ) {
@@ -539,7 +573,11 @@ fun ContinueWatchingCard(
                 .aspectRatio(16f / 9f)
                 .clip(CardShape14)
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CardShape14),
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CardShape14,
+                ),
     ) {
       AnimeImage(
           model = item.image,
@@ -547,11 +585,18 @@ fun ContinueWatchingCard(
           sizePreset = ImageSizePreset.THUMB,
           modifier = Modifier.fillMaxSize(),
       )
-      Box(Modifier.fillMaxSize().background(Color(0x4A0B0B12)))
+      Box(
+          Modifier.fillMaxSize()
+              .background(
+                  if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                  else Color(0x4A0B0B12)
+              )
+      )
       Box(
           modifier =
               Modifier.size(38.dp)
                   .align(Alignment.Center)
+                  .alpha(if (selectionMode) 0.35f else 1f)
                   .clip(CircleShape)
                   .background(MaterialTheme.colorScheme.primary),
           contentAlignment = Alignment.Center,
@@ -576,6 +621,26 @@ fun ContinueWatchingCard(
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
         )
+      }
+      if (selectionMode) {
+        Box(
+            modifier =
+                Modifier.align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xC80B0B12)),
+            contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+              imageVector =
+                  if (selected) Icons.Rounded.CheckCircle
+                  else Icons.Rounded.RadioButtonUnchecked,
+              contentDescription = null,
+              tint = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+              modifier = Modifier.size(22.dp),
+          )
+        }
       }
       if (item.duration > 0) {
         val remaining = (item.duration - item.position).coerceAtLeast(0)
@@ -614,7 +679,7 @@ fun ContinueWatchingCard(
     Text(
         text = item.title,
         style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onBackground,
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )

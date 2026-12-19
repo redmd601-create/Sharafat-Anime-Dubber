@@ -26,7 +26,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -53,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.AppConfig
 import com.example.R
+import com.example.data.ReleaseAlertState
 import com.example.data.formatBytes
 import com.example.model.PingDiagnostics
 import com.example.ui.theme.MonoFontFamily
@@ -63,14 +66,19 @@ import com.example.ui.theme.StatusSuccess
 fun SettingsScreen(
     wifiOnly: Boolean,
     totalStorageBytes: Long,
+    continueCount: Int = 0,
+    releaseAlertState: ReleaseAlertState = ReleaseAlertState.ENABLED,
     onBack: () -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
     onDeleteAllDownloads: () -> Unit,
     onClearCache: () -> Unit,
+    onClearContinueWatching: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
   var confirmDeleteAll by remember { mutableStateOf(false) }
+  var confirmClearHistory by remember { mutableStateOf(false) }
 
   Column(
       modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()
@@ -178,6 +186,77 @@ fun SettingsScreen(
           Row(
               modifier =
                   Modifier.fillMaxWidth()
+                      .clickable(enabled = continueCount > 0) { confirmClearHistory = true }
+                      .padding(horizontal = 16.dp, vertical = 14.dp)
+                      .testTag("settings_clear_history"),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+                Icons.Rounded.History,
+                null,
+                tint =
+                    if (continueCount > 0) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                  text = stringResource(R.string.settings_clear_history),
+                  style = MaterialTheme.typography.titleMedium,
+                  color =
+                      if (continueCount > 0) MaterialTheme.colorScheme.onSurface
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                  text =
+                      if (continueCount > 0) stringResource(R.string.settings_clear_history_desc, continueCount)
+                      else stringResource(R.string.settings_clear_history_empty),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+          Row(
+              modifier =
+                  Modifier.fillMaxWidth()
+                      .clickable(onClick = onOpenNotificationSettings)
+                      .padding(horizontal = 16.dp, vertical = 14.dp)
+                      .testTag("settings_notifications"),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            val alertTint =
+                when (releaseAlertState) {
+                  ReleaseAlertState.ENABLED -> MaterialTheme.colorScheme.primary
+                  ReleaseAlertState.MUTED_BANNER -> MaterialTheme.colorScheme.tertiary
+                  ReleaseAlertState.DISABLED -> MaterialTheme.colorScheme.error
+                }
+            val alertDescRes =
+                when (releaseAlertState) {
+                  ReleaseAlertState.ENABLED -> R.string.settings_notifications_on
+                  ReleaseAlertState.MUTED_BANNER -> R.string.settings_notifications_muted
+                  ReleaseAlertState.DISABLED -> R.string.settings_notifications_off
+                }
+            Icon(Icons.Rounded.NotificationsActive, null, tint = alertTint, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.titleMedium)
+              Text(
+                  stringResource(alertDescRes),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+          Row(
+              modifier =
+                  Modifier.fillMaxWidth()
                       .combinedClickable(
                           onClick = {},
                           onLongClick = onOpenDiagnostics,
@@ -224,6 +303,28 @@ fun SettingsScreen(
         },
         dismissButton = {
           TextButton(onClick = { confirmDeleteAll = false }) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+  }
+
+  if (confirmClearHistory) {
+    AlertDialog(
+        onDismissRequest = { confirmClearHistory = false },
+        title = { Text(stringResource(R.string.settings_clear_history)) },
+        text = { Text(stringResource(R.string.settings_clear_history_confirm)) },
+        confirmButton = {
+          TextButton(
+              onClick = {
+                confirmClearHistory = false
+                onClearContinueWatching()
+              },
+              modifier = Modifier.testTag("settings_confirm_clear_history"),
+          ) {
+            Text(stringResource(R.string.action_clear_all), color = MaterialTheme.colorScheme.error)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { confirmClearHistory = false }) { Text(stringResource(R.string.action_cancel)) }
         },
     )
   }
