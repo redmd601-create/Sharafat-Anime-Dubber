@@ -12,8 +12,8 @@ class AdUrlPolicyTest {
   @Test
   fun sanitizeExternalHttpUrl_allowsPublicHttpAndHttps() {
     assertEquals(
-        "https://araplhn.org/4/ae421ed7ffbfc13e1226099ffb39483e",
-        AdUrlPolicy.sanitizeExternalHttpUrl("  https://araplhn.org/4/ae421ed7ffbfc13e1226099ffb39483e  "),
+        "https://araplhn.org/4/b80ecfc8bcf77309a2112d8f314e9cb2",
+        AdUrlPolicy.sanitizeExternalHttpUrl("  https://araplhn.org/4/b80ecfc8bcf77309a2112d8f314e9cb2  "),
     )
     assertEquals(
         "http://example.com/offer?a=[1]&b=2|3",
@@ -52,21 +52,9 @@ class AdUrlPolicyTest {
   @Test
   fun isAllowedInAppUrl_requiresHttps() {
     assertTrue(AdUrlPolicy.isAllowedInAppUrl(AppConfig.AD_SMARTLINK_URL))
-    assertTrue(AdUrlPolicy.isAllowedInAppUrl(AppConfig.AD_SOCIAL_BAR_SCRIPT_URL))
+    assertTrue(AdUrlPolicy.isAllowedInAppUrl(AppConfig.AD_BANNER_SCRIPT_URL))
     assertFalse(AdUrlPolicy.isAllowedInAppUrl("http://example.com/ad"))
     assertFalse(AdUrlPolicy.isAllowedInAppUrl("javascript:alert(1)"))
-  }
-
-  @Test
-  fun buildSocialBarHtml_embedsValidatedScriptAndRejectsInjection() {
-    val html = AdUrlPolicy.buildSocialBarHtml(AppConfig.AD_SOCIAL_BAR_SCRIPT_URL)
-    assertNotNull(html)
-    assertTrue(html!!.contains(AppConfig.AD_SOCIAL_BAR_SCRIPT_URL))
-    assertTrue(html.contains("data-cfasync=\"false\""))
-
-    assertNull(AdUrlPolicy.buildSocialBarHtml("https://bauval.org/a\" onclick=\"alert(1)"))
-    assertNull(AdUrlPolicy.buildSocialBarHtml("http://bauval.org/script.js"))
-    assertNull(AdUrlPolicy.buildSocialBarHtml("javascript:alert(1)"))
   }
 
   @Test

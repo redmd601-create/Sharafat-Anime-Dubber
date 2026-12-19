@@ -108,7 +108,6 @@ import com.example.ui.ads.AdOrPremiumDialog
 import com.example.ui.ads.AdUrlPolicy
 import com.example.ui.ads.BannerAdHost
 import com.example.ui.ads.SmartlinkAdOverlay
-import com.example.ui.ads.SocialBarAdHost
 import com.example.ui.components.AdBlockGateScreen
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.HostBlockedScreen
@@ -413,11 +412,6 @@ fun MainApp(
               },
               bottomBar = {
                 Column {
-                  SocialBarAdHost(
-                      appViewModel = appViewModel,
-                      isFullscreen = playerFullscreen,
-                      includeNavBarPadding = false,
-                  )
                   BannerAdHost(
                       appViewModel = appViewModel,
                       currentRoute = currentRoute,

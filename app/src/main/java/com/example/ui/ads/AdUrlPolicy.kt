@@ -124,22 +124,6 @@ object AdUrlPolicy {
 
   private val BANNER_KEY_REGEX = Regex("""^[a-fA-F0-9]{16,64}$""")
 
-  /** Builds a minimal transparent HTML host document for a validated HTTPS social-bar script URL. */
-  fun buildSocialBarHtml(scriptUrl: String): String? {
-    if (!isAllowedInAppUrl(scriptUrl)) return null
-    if (scriptUrl.any { it == '"' || it == '\'' || it == '<' || it == '>' }) return null
-    // Record shadow roots locally (no JS bridge) so Kotlin can measure injected Social Bar widgets.
-    val shadowHook =
-        "(function(){var r=[];var o=Element.prototype.attachShadow;" +
-            "if(o){Element.prototype.attachShadow=function(i){var s=o.call(this,i);r.push(s);return s;};}" +
-            "window.__sbRoots=r;window.__sbErr=0;})();"
-    return "<!doctype html><html><head><meta charset=\"utf-8\">" +
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">" +
-        "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent!important;overflow:visible;}*{box-sizing:border-box;}</style>" +
-        "<script>$shadowHook</script>" +
-        "</head><body><script id=\"sb-src\" data-cfasync=\"false\" src=\"$scriptUrl\" onerror=\"window.__sbErr=1\"></script></body></html>"
-  }
-
   /**
    * Builds a centered, responsively scaled transparent HTML host for a validated `atOptions`
    * iframe banner ad (e.g. 728x90 scaled cleanly to fit phone and tablet widths).

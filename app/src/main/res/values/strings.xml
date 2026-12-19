@@ -241,18 +241,18 @@
     <string name="ad_open_browser">Open in browser</string>
     <string name="ad_close">Close ad</string>
     <string name="ad_choice_title">Continue to content</string>
-    <string name="ad_choice_desc">Watch an ad (15s) to continue for free. Ad-Free Premium is coming soon.</string>
+    <string name="ad_choice_desc">Open the ad in your phone\'s browser and stay for 10s to continue for free. Ad-Free Premium is coming soon.</string>
     <string name="ad_choice_watch_ad">Watch Ad</string>
     <string name="ad_choice_get_premium">Get Premium (Coming soon)</string>
-    <string name="ad_rule_notice">Stay at least 15s. If sent to the browser, don\'t leave early. If asked to get an app, download only — no need to open it.</string>
+    <string name="ad_rule_notice">Opens in your phone\'s browser. Stay in the browser for at least 10 seconds before returning.</string>
     <string name="ad_continue">Continue</string>
     <string name="ad_browser_checking_title">Checking ad in browser…</string>
-    <string name="ad_browser_checking_desc">Please stay in the browser for at least %1$ds before returning. Leaving early will fail the task.\n\nIf asked to get an app, download only — no need to open it.</string>
+    <string name="ad_browser_checking_desc">Your phone\'s browser has been opened for the ad. Please stay in the browser for at least %1$ds without leaving early, then return here.</string>
     <string name="ad_task_completed_title">Task completed!</string>
-    <string name="ad_task_completed_desc">Thanks for completing the check (%1$ds). Continuing now…</string>
+    <string name="ad_task_completed_desc">Thanks for staying %1$ds. Continuing now…</string>
     <string name="ad_task_completed_toast">Task completed!</string>
     <string name="ad_task_failed_title">Task failed</string>
-    <string name="ad_task_failed_desc">You returned from the browser after %1$ds. Please stay in the browser for at least %2$ds without leaving early.\n\nIf asked to get an app, download only — no need to open it.</string>
+    <string name="ad_task_failed_desc">You returned after %1$ds. Please stay in the browser for at least %2$ds before returning.</string>
     <string name="ad_task_retry_browser">Try again in browser</string>
     <string name="ad_choice_login_title">Sign in required</string>
     <string name="ad_choice_login_desc">Please log in or create an account to continue.</string>
@@ -263,8 +263,8 @@
     <string name="premium_title">Premium</string>
     <string name="premium_menu_label">Premium (Ad-Free)</string>
     <string name="premium_coming_soon_title">Premium is Coming Soon</string>
-    <string name="premium_coming_soon_desc">We\'re working on an Ad-Free Premium experience. For now, watch a short 15-second ad to stream or download episodes for free.</string>
-    <string name="premium_coming_soon_note">If an ad asks you to download an app, you only need to download it — no need to open or go inside the app.</string>
+    <string name="premium_coming_soon_desc">We\'re working on an Ad-Free Premium experience. For now, open the ad in your phone\'s browser for 10 seconds to watch or download episodes for free.</string>
+    <string name="premium_coming_soon_note">Please stay in the browser for at least 10 seconds before returning. No app download or account creation is required.</string>
     <string name="premium_status_active">Premium Active</string>
     <string name="premium_status_active_desc">All ads are paused. Enjoy uninterrupted watching &amp; downloads.</string>
     <string name="premium_status_free">Free Plan</string>
@@ -275,9 +275,9 @@
     <string name="premium_collect_desc">Coming soon.</string>
     <string name="premium_collect_button_desc">Collect point</string>
     <string name="premium_guidelines_title">Guidelines</string>
-    <string name="premium_task_running">Task started! Stay in the browser for at least 15 seconds before returning.</string>
+    <string name="premium_task_running">Task started! Stay in your phone\'s browser for at least 10 seconds before returning.</string>
     <string name="premium_task_success">Task completed!</string>
-    <string name="premium_task_failed">Task failed — you returned after %1$ds. Please stay at least 15 seconds.</string>
+    <string name="premium_task_failed">Task failed — you returned after %1$ds. Please stay at least 10 seconds.</string>
     <string name="premium_plans_title">Redeem Premium</string>
     <string name="premium_plan_6h">6 Hours</string>
     <string name="premium_plan_12h">12 Hours</string>
@@ -290,9 +290,9 @@
     <string name="premium_redeem_confirm_body">Spend %1$d points to remove all ads for %2$s.</string>
     <string name="premium_redeemed_msg">%1$s Premium activated!</string>
     <string name="premium_local_note">Premium plans are coming soon.</string>
-    <string name="premium_guide_en">1. If you are sent to the browser for an ad, do not leave the browser early.\n2. If it asks you to download an app, only download it — no need to open or go inside the app.\n3. Stay in the browser for at least 15 seconds before returning here.\n4. Leaving before 15 seconds will fail the task.\n5. After 15 seconds, your task will be completed.</string>
-    <string name="premium_guide_bn">১. এডের জন্য ব্রাউজারে পাঠানো হলে সেখান থেকে আগে বের হবেন না।\n২. কোনো অ্যাপ ডাউনলোড করতে বললে শুধু ডাউনলোড করুন — অ্যাপের ভেতরে যাওয়ার দরকার নেই।\n৩. ব্রাউজারে কমপক্ষে ১৫ সেকেন্ড অপেক্ষা করুন, তারপর এই অ্যাপে ফিরে আসুন।\n৪. ১৫ সেকেন্ডের আগে ফিরে আসলে কাজটি ফেল হবে।\n৫. ১৫ সেকেন্ড পূর্ণ হলে কাজ কমপ্লিট হওয়ার মেসেজ দেখাবে।</string>
-    <string name="premium_guide_hi">1. विज्ञापन के लिए ब्राउज़र में भेजे जाने पर जल्दी बाहर न निकलें।\n2. यदि कोई ऐप डाउनलोड करने को कहे, तो केवल डाउनलोड करें — ऐप के अंदर जाने की ज़रूरत नहीं है।\n3. वापस आने से पहले ब्राउज़र में कम से कम 15 सेकंड रुकें।\n4. 15 सेकंड से पहले वापस आने पर टास्क फेल हो जाएगा।\n5. 15 सेकंड पूरे होने पर टास्क पूरा होने का संदेश मिलेगा।</string>
+    <string name="premium_guide_en">1. Tap Watch Ad to open the ad in your phone\'s browser.\n2. Stay in the browser for at least 10 seconds without leaving early.\n3. Returning before 10 seconds will fail the task.\n4. After 10 seconds, your task will be completed automatically.</string>
+    <string name="premium_guide_bn">১. ওয়াচ অ্যাডে ক্লিক করলে আপনার ফোনের ব্রাউজার ওপেন হবে।\n২. ব্রাউজার থেকে আগে বের না হয়ে কমপক্ষে ১০ সেকেন্ড অপেক্ষা করুন।\n৩. ১০ সেকেন্ডের আগে ফিরে আসলে কাজটি ফেল হবে।\n৪. ১০ সেকেন্ড পূর্ণ হলে কাজ কমপ্লিট হওয়ার মেসেজ দেখাবে।</string>
+    <string name="premium_guide_hi">1. विज्ञापन देखने पर आपके फोन का ब्राउज़र खुलेगा।\n2. ब्राउज़र से जल्दी बाहर न निकलें और कम से कम 10 सेकंड रुकें।\n3. 10 सेकंड से पहले वापस आने पर टास्क फेल हो जाएगा।\n4. 10 सेकंड पूरे होने पर टास्क पूरा होने का संदेश मिलेगा।</string>
 
     <!-- Ad-Blocker / Private DNS Gate -->
     <string name="adblock_dns_title">Private DNS detected</string>

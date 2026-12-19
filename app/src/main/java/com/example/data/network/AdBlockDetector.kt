@@ -241,7 +241,6 @@ class AdBlockDetector(context: Context) {
   private val adHosts: List<String> =
       listOf(
               AppConfig.AD_SMARTLINK_URL,
-              AppConfig.AD_SOCIAL_BAR_SCRIPT_URL,
               AppConfig.AD_BANNER_SCRIPT_URL,
           )
           .mapNotNull(AdBlockPolicy::extractHost)
