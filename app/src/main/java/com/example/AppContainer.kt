@@ -64,7 +64,7 @@ class AppContainer private constructor(context: Context) {
         .okHttpClient(network.imageClient)
         .allowHardware(true)
         .allowRgb565(false)
-        .bitmapFactoryMaxParallelism(3)
+        .bitmapFactoryMaxParallelism(4)
         .precision(Precision.INEXACT)
         .crossfade(false)
         .memoryCache {

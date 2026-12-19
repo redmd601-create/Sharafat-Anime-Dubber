@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
@@ -27,9 +29,13 @@ enum class ReleaseAlertState {
 class NotificationHelper(private val context: Context) {
   private val appContext = context.applicationContext
   private val releaseSoundUri by lazy { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) }
+  private val brandLargeIcon: Bitmap? by lazy {
+    runCatching { BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_notif_brand) }.getOrNull()
+  }
 
   companion object {
     const val CHANNEL_DOWNLOADS = "sharafat_downloads"
+    private const val ACCENT_COLOR_ARGB = 0xFFD946EF.toInt()
     private const val LEGACY_CHANNEL_EPISODES = "sharafat_new_episodes"
     const val CHANNEL_EPISODES = "sharafat_new_releases_v2"
     const val EXTRA_EPISODE_ID = "open_episode_id"
@@ -200,7 +206,9 @@ class NotificationHelper(private val context: Context) {
     if (!hasPermission()) return
     val notif =
         NotificationCompat.Builder(appContext, CHANNEL_DOWNLOADS)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_sharafat)
+            .setColor(ACCENT_COLOR_ARGB)
+            .setLargeIcon(brandLargeIcon)
             .setContentTitle(appContext.getString(R.string.notif_download_complete))
             .setContentText("Download complete: $animeTitle Episode $episodeNumber")
             .setAutoCancel(true)
@@ -295,7 +303,9 @@ class NotificationHelper(private val context: Context) {
       pending: PendingIntent,
   ): Notification =
       NotificationCompat.Builder(appContext, CHANNEL_EPISODES)
-          .setSmallIcon(android.R.drawable.ic_media_play)
+          .setSmallIcon(R.drawable.ic_stat_sharafat)
+          .setColor(ACCENT_COLOR_ARGB)
+          .setLargeIcon(brandLargeIcon)
           .setContentTitle(title)
           .setContentText(text)
           .setStyle(NotificationCompat.BigTextStyle().bigText(text))

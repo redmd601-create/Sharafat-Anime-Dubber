@@ -96,9 +96,9 @@ import java.io.File
 
 enum class ImageSizePreset(val widthPx: Int, val heightPx: Int) {
   LOGO(128, 128),
-  POSTER(400, 600),
-  THUMB(440, 248),
-  BANNER(960, 540),
+  POSTER(320, 480),
+  THUMB(384, 216),
+  BANNER(720, 405),
 }
 
 private val PlaceholderPainter = ColorPainter(Color(0xFF161622))
@@ -167,39 +167,27 @@ fun AnimeImage(
         }
       }
 
-  val shouldEnhance =
-      (resolvedData is String || resolvedData is File) && sizePreset != ImageSizePreset.LOGO
-
-  val transformation =
-      remember(shouldEnhance, sizePreset) {
-        if (shouldEnhance) ClaritySharpenTransformation(sizePreset.widthPx, sizePreset.heightPx) else null
-      }
-
   val cacheKey =
-      remember(resolvedData, sizePreset, shouldEnhance) {
-        val tag = if (shouldEnhance) "c1" else "raw"
+      remember(resolvedData, sizePreset) {
         when (resolvedData) {
-          is String -> "${tag}:${sizePreset.name}:$resolvedData"
-          is File -> "${tag}:${sizePreset.name}:${resolvedData.path}"
+          is String -> "hw:${sizePreset.name}:$resolvedData"
+          is File -> "hw:${sizePreset.name}:${resolvedData.path}"
           is Int -> "${sizePreset.name}:res:$resolvedData"
           else -> null
         }
       }
 
   val request =
-      remember(appContext, resolvedData, sizePreset, crossfade, cacheKey, transformation) {
+      remember(appContext, resolvedData, sizePreset, crossfade, cacheKey) {
         ImageRequest.Builder(appContext)
             .data(resolvedData)
             .size(sizePreset.widthPx, sizePreset.heightPx)
             .scale(Scale.FILL)
             .precision(Precision.INEXACT)
-            .allowHardware(!shouldEnhance)
+            .allowHardware(true)
             .allowRgb565(false)
             .crossfade(if (crossfade) 120 else 0)
             .apply {
-              if (transformation != null) {
-                transformations(transformation)
-              }
               if (cacheKey != null) {
                 memoryCacheKey(cacheKey)
               }

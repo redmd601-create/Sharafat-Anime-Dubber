@@ -4,7 +4,7 @@ object AppConfig {
   /** Base URL of your existing anime website (no trailing slash). */
   const val BASE_URL: String = "https://sharafatanimedubber.site.je"
 
-  const val APP_VERSION: String = "1.0.1"
+  const val APP_VERSION: String = "1.0.2"
   const val DEFAULT_SITE_NAME: String = "Sharafat Anime Dubber"
   const val DEFAULT_ACCENT: String = "#d946ef"
 

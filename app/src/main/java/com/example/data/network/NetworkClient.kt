@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -66,8 +68,15 @@ class NetworkClient(
    */
   val imageClient: OkHttpClient =
       OkHttpClient.Builder()
-          .connectTimeout(AppConfig.CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
-          .readTimeout(AppConfig.READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+          .dispatcher(
+              Dispatcher().apply {
+                maxRequests = 24
+                maxRequestsPerHost = 10
+              }
+          )
+          .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
+          .connectTimeout(10L, TimeUnit.SECONDS)
+          .readTimeout(15L, TimeUnit.SECONDS)
           .followRedirects(true)
           .followSslRedirects(true)
           .addInterceptor { chain ->

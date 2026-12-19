@@ -117,8 +117,11 @@ import kotlinx.coroutines.flow.map
 
 private const val CHROME_PACKAGE = "com.android.chrome"
 internal const val RECENT_TAP_WINDOW_MS = 2_500L
-private const val FALLBACK_TAP_DELAY_MS = 350L
+private const val FALLBACK_TAP_DELAY_MS = 750L
 internal const val EXTERNAL_OPEN_DEBOUNCE_MS = 1_200L
+private const val SOCIAL_BAR_INITIAL_DELAY_MS = 60_000L
+private const val SOCIAL_BAR_REPEAT_COOLDOWN_MS = 240_000L
+private const val SOCIAL_BAR_MAX_PER_SESSION = 4
 
 private val AdBadgeShape = RoundedCornerShape(6.dp)
 private val SkipButtonShape = RoundedCornerShape(10.dp)
@@ -570,6 +573,7 @@ fun SmartlinkAdOverlay(
           lastExternalOpenMs.set(now)
           tapHandledByNav.set(true)
           cancelPendingFallback()
+          runCatching { CookieManager.getInstance().flush() }
           val opened = openInExternalBrowser(context, target)
           if (opened) {
             adClicked.set(true)
@@ -694,6 +698,7 @@ fun SmartlinkAdOverlay(
                           if (!mainFrameErrorSinceStart.get() && latestIsOnline && isValidRenderedAdUrl(url)) {
                             pageReady = true
                             loadFailed = false
+                            runCatching { CookieManager.getInstance().flush() }
                           } else if (mainFrameErrorSinceStart.get() || !latestIsOnline) {
                             pageReady = false
                             loadFailed = true
@@ -902,17 +907,27 @@ fun SocialBarAdHost(
           .collectAsStateWithLifecycle(initialValue = appViewModel.adBlockStatus.value.blocked)
 
   var dismissed by remember { mutableStateOf(false) }
+  var showCount by remember { mutableIntStateOf(0) }
   var rendererFailed by remember { mutableStateOf(false) }
   var everAllowed by remember { mutableStateOf(false) }
   var hasContent by remember { mutableStateOf(false) }
   var measuredHeightDp by remember { mutableIntStateOf(96) }
 
-  LaunchedEffect(dismissed, rendererFailed, isOnline, showSplash, hasActiveAd, isAdBlocked) {
-    if (!everAllowed && !dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked) {
-      delay(1_800L)
-      if (!dismissed && !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked) {
-        everAllowed = true
-      }
+  val isActiveForSocialBar =
+      !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen
+
+  // Wait for genuine active browsing (60s first time, 4m cooldown after close, max 4 times per session)
+  // so users are never bombarded right on app launch.
+  LaunchedEffect(isActiveForSocialBar, dismissed, showCount) {
+    if (!isActiveForSocialBar || showCount >= SOCIAL_BAR_MAX_PER_SESSION) return@LaunchedEffect
+    if (everAllowed && !dismissed) return@LaunchedEffect
+    val waitMs = if (!everAllowed) SOCIAL_BAR_INITIAL_DELAY_MS else SOCIAL_BAR_REPEAT_COOLDOWN_MS
+    delay(waitMs)
+    if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen) {
+      dismissed = false
+      hasContent = false
+      everAllowed = true
+      showCount++
     }
   }
   if (!everAllowed || dismissed || rendererFailed) return

@@ -157,7 +157,8 @@ fun AnimeVideoPlayer(
     val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
     val loadControl =
         DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
+            .setBufferDurationsMs(10_000, 25_000, 500, 1_200)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
