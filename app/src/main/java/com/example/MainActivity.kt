@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.example.data.NewReleaseJobService
 import com.example.data.NotificationHelper
+import com.example.data.ReleaseCheckReceiver
 import com.example.ui.DeepLinkTarget
 import com.example.ui.MainApp
 import com.example.viewmodel.AppViewModel
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
     handleIntent(intent)
     AppContainer.get(applicationContext) // Ensure Coil imageLoader and preferences are wired before rendering.
     NewReleaseJobService.schedule(applicationContext)
+    ReleaseCheckReceiver.schedule(applicationContext)
     setContent {
       MainApp(
           container = container,
@@ -46,6 +48,7 @@ class MainActivity : ComponentActivity() {
   override fun onStop() {
     super.onStop()
     NewReleaseJobService.schedule(applicationContext)
+    ReleaseCheckReceiver.schedule(applicationContext)
     appViewModel.onAppBackgrounded()
   }
 

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +78,8 @@ fun AccountScreen(
     onUpdatePassword: (String, String, (Boolean, String) -> Unit) -> Unit,
     onOpenAdminPanel: () -> Unit,
     onOpenSaved: () -> Unit,
+    onOpenPremium: () -> Unit = {},
+    premiumSummary: String? = null,
     onOpenSettings: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String) -> Unit,
@@ -118,10 +121,12 @@ fun AccountScreen(
       } else {
         SignedInProfileView(
             user = user,
+            premiumSummary = premiumSummary,
             onUpdateName = onUpdateName,
             onUpdatePassword = onUpdatePassword,
             onOpenAdminPanel = onOpenAdminPanel,
             onOpenSaved = onOpenSaved,
+            onOpenPremium = onOpenPremium,
             onOpenSettings = onOpenSettings,
             onLogout = onLogout,
             onToast = onToast,
@@ -265,10 +270,12 @@ private fun GuestAuthView(
 @Composable
 private fun SignedInProfileView(
     user: UserProfile,
+    premiumSummary: String?,
     onUpdateName: (String, (Boolean, String) -> Unit) -> Unit,
     onUpdatePassword: (String, String, (Boolean, String) -> Unit) -> Unit,
     onOpenAdminPanel: () -> Unit,
     onOpenSaved: () -> Unit,
+    onOpenPremium: () -> Unit,
     onOpenSettings: () -> Unit,
     onLogout: () -> Unit,
     onToast: (String) -> Unit,
@@ -333,6 +340,15 @@ private fun SignedInProfileView(
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       }
+      AccountMenuRow(
+          icon = Icons.Rounded.WorkspacePremium,
+          label = stringResource(R.string.premium_menu_label),
+          subtitle = premiumSummary,
+          tint = MaterialTheme.colorScheme.primary,
+          onClick = onOpenPremium,
+          testTag = "account_premium_row",
+      )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       AccountMenuRow(
           icon = Icons.Rounded.Bookmark,
           label = stringResource(R.string.account_my_list),
@@ -481,6 +497,7 @@ private fun AccountMenuRow(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    subtitle: String? = null,
     tint: Color = MaterialTheme.colorScheme.onSurface,
     testTag: String? = null,
 ) {
@@ -494,7 +511,16 @@ private fun AccountMenuRow(
   ) {
     Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
     Spacer(Modifier.width(14.dp))
-    Text(label, style = MaterialTheme.typography.titleMedium, color = tint, modifier = Modifier.weight(1f))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(label, style = MaterialTheme.typography.titleMedium, color = tint)
+      if (!subtitle.isNullOrBlank()) {
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
     Icon(
         Icons.AutoMirrored.Rounded.KeyboardArrowRight,
         null,

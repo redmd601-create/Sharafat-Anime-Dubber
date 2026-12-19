@@ -104,10 +104,13 @@ import com.example.data.network.AdBlockReason
 import com.example.model.DownloadStatus
 import com.example.model.ExploreFilter
 import com.example.model.SiteConfig
+import com.example.ui.ads.AdOrPremiumDialog
 import com.example.ui.ads.AdUrlPolicy
 import com.example.ui.ads.BannerAdHost
+import com.example.ui.ads.LoginRequiredForPremiumDialog
 import com.example.ui.ads.SmartlinkAdOverlay
 import com.example.ui.ads.SocialBarAdHost
+import com.example.ui.ads.openInExternalBrowser
 import com.example.ui.components.AdBlockGateScreen
 import com.example.ui.components.AnimeImage
 import com.example.ui.components.HostBlockedScreen
@@ -121,6 +124,7 @@ import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PremiumScreen
 import com.example.ui.screens.SavedScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
@@ -148,6 +152,7 @@ object Routes {
   const val ACCOUNT = "account"
   const val SEARCH = "search"
   const val SETTINGS = "settings"
+  const val PREMIUM = "premium"
   const val DIAGNOSTICS = "diagnostics"
   const val ANIME = "anime/{id}"
   const val WATCH = "watch/{id}"
@@ -289,6 +294,13 @@ fun MainApp(
     LaunchedEffect(Unit) {
       appViewModel.openLoginEvents.collect {
         navigateToTab(Routes.ACCOUNT)
+      }
+    }
+
+    LaunchedEffect(Unit) {
+      appViewModel.openPremiumEvents.collect {
+        playerFullscreen = false
+        navController.navigate(Routes.PREMIUM) { launchSingleTop = true }
       }
     }
 
@@ -547,6 +559,13 @@ fun MainApp(
                 composable(Routes.ACCOUNT) {
                   val user by appViewModel.user.collectAsStateWithLifecycle()
                   val authState by accountVm.authState.collectAsStateWithLifecycle()
+                  val premiumState by appViewModel.premiumState.collectAsStateWithLifecycle()
+                  val premiumSummary =
+                      if (premiumState.isActive()) {
+                        "Active • ${premiumState.formatRemaining()} • ${premiumState.points} pts"
+                      } else {
+                        "${premiumState.points} pts • Tap to collect or redeem"
+                      }
                   AccountScreen(
                       user = user,
                       authState = authState,
@@ -557,9 +576,48 @@ fun MainApp(
                       onUpdatePassword = { o, n, cb -> accountVm.updatePassword(o, n, cb) },
                       onOpenAdminPanel = { openExternalUrl(AppConfig.adminPanelUrl()) },
                       onOpenSaved = { navigateToTab(Routes.SAVED) },
+                      onOpenPremium = { navController.navigate(Routes.PREMIUM) { launchSingleTop = true } },
+                      premiumSummary = premiumSummary,
                       onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                       onLogout = { accountVm.logout() },
                       onToast = { appViewModel.emitMessage(it) },
+                  )
+                }
+
+                composable(Routes.PREMIUM) { entry ->
+                  val user by appViewModel.user.collectAsStateWithLifecycle()
+                  val premiumState by appViewModel.premiumState.collectAsStateWithLifecycle()
+                  LaunchedEffect(user) {
+                    if (user == null) {
+                      navigateToTab(Routes.ACCOUNT)
+                    }
+                  }
+                  DisposableEffect(entry.lifecycle) {
+                    val observer = LifecycleEventObserver { _, event ->
+                      if (event == Lifecycle.Event.ON_RESUME) {
+                        appViewModel.refreshPremiumActiveFlag()
+                        appViewModel.verifyPendingPointTask()
+                      }
+                    }
+                    entry.lifecycle.addObserver(observer)
+                    onDispose { entry.lifecycle.removeObserver(observer) }
+                  }
+                  PremiumScreen(
+                      state = premiumState,
+                      onBack = ::safePopBack,
+                      onStartPointTask = {
+                        val taskUrl = appViewModel.startPointTask()
+                        if (taskUrl != null) {
+                          val opened = openInExternalBrowser(context, taskUrl)
+                          if (!opened) {
+                            appViewModel.cancelPendingPointTaskIfNotLeft()
+                            appViewModel.emitMessage("Could not open browser")
+                          }
+                        }
+                      },
+                      onSelectLanguage = { appViewModel.setGuideLanguage(it) },
+                      onRedeemPlan = { appViewModel.redeemPremiumPlan(it) },
+                      onDismissTaskResult = { appViewModel.clearLastTaskResult() },
                   )
                 }
 
@@ -783,6 +841,8 @@ fun MainApp(
                           container.notifications.openNotificationSettings(context)
                         }
                       },
+                      onSendTestNotification = { appViewModel.sendTestNotification() },
+                      onOpenBatterySettings = { container.notifications.openAppInfoSettings(context) },
                       onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) { launchSingleTop = true } },
                   )
                 }
@@ -806,6 +866,7 @@ fun MainApp(
       GlobalOverlayHost(
           appViewModel = appViewModel,
           onOpenExternalUrl = ::openExternalUrl,
+          onGoLogin = { navigateToTab(Routes.ACCOUNT) },
       )
     }
   }
@@ -978,11 +1039,14 @@ private fun MainNavRail(
 private fun GlobalOverlayHost(
     appViewModel: AppViewModel,
     onOpenExternalUrl: (String) -> Unit,
+    onGoLogin: () -> Unit,
 ) {
   val context = LocalContext.current
   val pendingUpdate by appViewModel.pendingUpdate.collectAsStateWithLifecycle()
   val showSplash by appViewModel.showSplash.collectAsStateWithLifecycle()
   val activeAd by appViewModel.activeAd.collectAsStateWithLifecycle()
+  val pendingAdChoice by appViewModel.pendingAdChoice.collectAsStateWithLifecycle()
+  val showLoginForPremium by appViewModel.showLoginForPremium.collectAsStateWithLifecycle()
   val adBlockStatus by appViewModel.adBlockStatus.collectAsStateWithLifecycle()
   val siteConfig by appViewModel.siteConfig.collectAsStateWithLifecycle()
   val isOnline by
@@ -990,7 +1054,7 @@ private fun GlobalOverlayHost(
           .collectAsStateWithLifecycle(initialValue = appViewModel.networkState.value.isOnline)
 
   // App update dialog (shown only after splash, ad-block gate, and any interstitial ad have closed).
-  if (!showSplash && !adBlockStatus.blocked && activeAd == null) {
+  if (!showSplash && !adBlockStatus.blocked && activeAd == null && pendingAdChoice == null) {
     pendingUpdate?.let { update ->
       AlertDialog(
           onDismissRequest = { appViewModel.dismissUpdateFor24h() },
@@ -1030,7 +1094,28 @@ private fun GlobalOverlayHost(
     }
   }
 
-  // Full-screen in-app ad browser sits beneath SplashOverlay so launch transitions without flashing Home.
+  // Choice dialog before playing or downloading a video (when Premium is not active).
+  if (!showSplash && !adBlockStatus.blocked && activeAd == null) {
+    pendingAdChoice?.let {
+      AdOrPremiumDialog(
+          onWatchAd = { appViewModel.chooseWatchAd() },
+          onGetPremium = { appViewModel.chooseGetPremium() },
+          onDismiss = { appViewModel.dismissAdChoice() },
+      )
+    }
+  }
+
+  if (!showSplash && !adBlockStatus.blocked && showLoginForPremium) {
+    LoginRequiredForPremiumDialog(
+        onGoLogin = {
+          appViewModel.dismissLoginForPremium()
+          onGoLogin()
+        },
+        onDismiss = { appViewModel.dismissLoginForPremium() },
+    )
+  }
+
+  // Full-screen in-app ad browser shown after choosing "Watch Ad".
   if (!adBlockStatus.blocked) {
     activeAd?.let { ad ->
       SmartlinkAdOverlay(

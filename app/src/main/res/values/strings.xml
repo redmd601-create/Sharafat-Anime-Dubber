@@ -171,6 +171,10 @@
     <string name="settings_notifications_on">Pop-up alerts on for new releases</string>
     <string name="settings_notifications_muted">Pop-up banners muted — tap to turn on</string>
     <string name="settings_notifications_off">Off — tap to allow new release alerts</string>
+    <string name="settings_test_notif">Send test notification</string>
+    <string name="settings_test_notif_desc">Preview how new release pop-up alerts look</string>
+    <string name="settings_battery_alerts">Background alert settings</string>
+    <string name="settings_battery_alerts_desc">Allow unrestricted background activity so alerts arrive while closed</string>
     <string name="settings_version">App version</string>
     <string name="settings_version_hint">Long-press for diagnostics</string>
 
@@ -198,6 +202,9 @@
     <string name="notif_channel_downloads">Downloads</string>
     <string name="notif_channel_episodes">New Releases</string>
     <string name="notif_channel_episodes_desc">Pop-up alerts when new anime or episodes are uploaded</string>
+    <string name="notif_subtext_release">New Release</string>
+    <string name="notif_subtext_anime">New Arrival</string>
+    <string name="notif_summary_brand">Sharafat Anime Dubber</string>
     <string name="notif_download_progress_title">Downloading %1$s • Ep %2$d</string>
     <string name="notif_download_progress_text">%1$d%% • %2$s / %3$s • %4$s left</string>
     <string name="notif_download_progress_indeterminate">%1$s downloaded…</string>
@@ -205,16 +212,22 @@
     <string name="notif_download_complete">Download complete</string>
     <string name="notif_download_failed">Download failed</string>
     <string name="notif_new_episodes_title">New episodes available</string>
-    <string name="notif_new_release_single_title">New Release • %1$s</string>
-    <string name="notif_new_release_single_body">Episode %1$d is out now! Tap to open.</string>
-    <string name="notif_new_release_multi_title">%1$d New Releases</string>
-    <string name="notif_new_release_multi_body">%1$s Ep %2$d and %3$d more are out now!</string>
-    <string name="notif_new_anime_single_title">New Anime • %1$s</string>
-    <string name="notif_new_anime_single_body">Just uploaded! Tap to explore episodes.</string>
-    <string name="notif_new_anime_multi_title">%1$d New Anime Added</string>
-    <string name="notif_new_anime_multi_body">%1$s and %2$d more just arrived!</string>
+    <string name="notif_new_release_single_title">🔥 New Episode • %1$s</string>
+    <string name="notif_new_release_single_short">Episode %1$d is out now! Tap to watch or download.</string>
+    <string name="notif_new_release_single_body">Episode %1$d of %2$s has just been uploaded!\n\nTap now to watch online or download it for offline viewing anytime. Don\'t miss the latest drop!</string>
+    <string name="notif_new_release_multi_title">🔥 %1$d New Episodes Dropped!</string>
+    <string name="notif_new_release_multi_short">%1$s Ep %2$d &amp; %3$d more are ready to watch!</string>
+    <string name="notif_new_release_multi_body">%1$s (Episode %2$d) and %3$d more brand-new episodes are now live!\n\nOpen Sharafat Anime Dubber to stream or download them right away.</string>
+    <string name="notif_new_anime_single_title">✨ New Anime • %1$s</string>
+    <string name="notif_new_anime_single_short">Just arrived! Tap to explore episodes &amp; details.</string>
+    <string name="notif_new_anime_single_body">%1$s has just been added to Sharafat Anime Dubber!\n\nTap to check out its details, save it to your watchlist, and start watching or downloading episodes.</string>
+    <string name="notif_new_anime_multi_title">✨ %1$d New Anime Added!</string>
+    <string name="notif_new_anime_multi_short">%1$s &amp; %2$d more titles just arrived!</string>
+    <string name="notif_new_anime_multi_body">%1$s and %2$d more exciting anime titles are now available!\n\nTap to explore the newest releases and add your favorites to Saved.</string>
+    <string name="notif_test_title">🔥 New Release Alert • Preview</string>
+    <string name="notif_test_body">Notifications are working properly!\n\nWhenever a new anime or episode is uploaded, you will see a pop-up alert like this right at the top of your screen.</string>
 
-    <!-- Ads -->
+    <!-- Ads & Ad/Premium Choice -->
     <string name="ad_label">Ad</string>
     <string name="ad_sponsored">Sponsored</string>
     <string name="ad_skip">Skip</string>
@@ -227,6 +240,45 @@
     <string name="ad_load_error">Could not load the ad due to a connection issue.</string>
     <string name="ad_open_browser">Open in browser</string>
     <string name="ad_close">Close ad</string>
+    <string name="ad_choice_title">Continue watching</string>
+    <string name="ad_choice_desc">Watch a short ad to continue for free, or unlock Ad-Free Premium using points.</string>
+    <string name="ad_choice_watch_ad">Watch Ad</string>
+    <string name="ad_choice_get_premium">Get Premium</string>
+    <string name="ad_choice_login_title">Sign in required</string>
+    <string name="ad_choice_login_desc">Please log in or create an account to collect points and activate Ad-Free Premium.</string>
+    <string name="ad_choice_go_login">Log in</string>
+
+    <!-- Premium & Points -->
+    <string name="premium_title">Premium &amp; Points</string>
+    <string name="premium_menu_label">Premium (Ad-Free)</string>
+    <string name="premium_status_active">Premium Active</string>
+    <string name="premium_status_active_desc">All ads are paused. Enjoy uninterrupted watching &amp; downloads.</string>
+    <string name="premium_status_free">Free Plan</string>
+    <string name="premium_status_free_desc">Collect points to unlock 6h to 7d of Ad-Free Premium anytime.</string>
+    <string name="premium_points_label">Your Points</string>
+    <string name="premium_points_value">%1$d pts</string>
+    <string name="premium_collect_title">Collect Points</string>
+    <string name="premium_collect_desc">Tap + to open a task in your browser and stay for 60 seconds.</string>
+    <string name="premium_collect_button_desc">Collect point</string>
+    <string name="premium_guidelines_title">Guidelines</string>
+    <string name="premium_task_running">Task started! Stay on the opened website or app for at least 60 seconds before returning.</string>
+    <string name="premium_task_success">+1 Point collected! Keep collecting to unlock longer Premium.</string>
+    <string name="premium_task_failed">Task failed — you returned after %1$ds. Please stay at least 60 seconds.</string>
+    <string name="premium_plans_title">Redeem Premium</string>
+    <string name="premium_plan_6h">6 Hours</string>
+    <string name="premium_plan_12h">12 Hours</string>
+    <string name="premium_plan_1d">1 Day</string>
+    <string name="premium_plan_2d">2 Days</string>
+    <string name="premium_plan_3d">3 Days</string>
+    <string name="premium_plan_7d">7 Days</string>
+    <string name="premium_redeem">Redeem</string>
+    <string name="premium_redeem_confirm_title">Activate %1$s Premium?</string>
+    <string name="premium_redeem_confirm_body">Spend %1$d points to remove all ads for %2$s. If you already have Premium, this time will be added to it.</string>
+    <string name="premium_redeemed_msg">%1$s Premium activated! Ads are now turned off.</string>
+    <string name="premium_local_note">Points and Premium status are saved for your account on this device.</string>
+    <string name="premium_guide_en">1. Tap the + button above to open the link in your browser.\n2. If the website asks you to create an account, complete the signup.\n3. If it asks you to install an app, install it and open it once.\n4. Stay on that website or opened app for at least 60 seconds before returning here.\n5. Returning before 60 seconds will fail the task and no point will be counted.</string>
+    <string name="premium_guide_bn">১. উপরের + বাটনে ক্লিক করে ব্রাউজারে লিংকটি ওপেন করুন।\n২. ওয়েবসাইটে কোনো অ্যাকাউন্ট তৈরি করতে বললে অ্যাকাউন্ট তৈরি করুন।\n৩. কোনো অ্যাপ ইন্সটল করতে বললে সেটি ইন্সটল করে একবার ওপেন করুন।\n৪. ওয়েবসাইট বা ওপেন করা অ্যাপের ভেতরে কমপক্ষে ৬০ সেকেন্ড অপেক্ষা করুন, তারপর এই অ্যাপে ফিরে আসুন।\n৫. ৬০ সেকেন্ডের আগে ফিরে আসলে কাজটি বাতিল (ফেল) হবে এবং কোনো পয়েন্ট যুক্ত হবে না।</string>
+    <string name="premium_guide_hi">1. ऊपर दिए गए + बटन पर टैप करके अपने ब्राउज़र में लिंक खोलें।\n2. यदि वेबसाइट अकाउंट बनाने को कहे, तो अकाउंट बना लें।\n3. यदि कोई ऐप इंस्टॉल करने को कहे, तो उसे इंस्टॉल करके एक बार खोलें।\n4. यहाँ वापस आने से पहले वेबसाइट या खोले गए ऐप पर कम से कम 60 सेकंड रुकें।\n5. 60 सेकंड से पहले वापस आने पर टास्क फेल हो जाएगा और कोई पॉइंट नहीं मिलेगा।</string>
 
     <!-- Ad-Blocker / Private DNS Gate -->
     <string name="adblock_dns_title">Private DNS detected</string>

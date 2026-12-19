@@ -30,11 +30,13 @@ class NewReleaseChecker(
       checkMutex.withLock {
         if (AppConfig.isSetupRequired()) return ReleaseCheckResult()
 
-        val (since, prevMaxId) =
+        val (since, prevMaxId, notifiedEpIds, notifiedAnimeIds) =
             coroutineScope {
               val sinceDef = async { preferences.getLastSeenTime() }
               val maxIdDef = async { preferences.getLastSeenMaxAnimeId() }
-              sinceDef.await() to maxIdDef.await()
+              val epIdsDef = async { preferences.getNotifiedEpisodeIds() }
+              val animeIdsDef = async { preferences.getNotifiedAnimeIds() }
+              ReleaseCursor(sinceDef.await(), maxIdDef.await(), epIdsDef.await(), animeIdsDef.await())
             }
 
         val (latestData, browseData) =
@@ -51,8 +53,11 @@ class NewReleaseChecker(
           if (latestData.now.isNotBlank()) {
             preferences.setLastSeenTime(latestData.now)
           }
-          if (!since.isNullOrBlank() && latestData.items.isNotEmpty()) {
-            newEpisodes = latestData.items
+          if (latestData.items.isNotEmpty()) {
+            if (!since.isNullOrBlank()) {
+              newEpisodes = latestData.items.filter { it.episodeId > 0 && !notifiedEpIds.contains(it.episodeId) }
+            }
+            preferences.addNotifiedEpisodeIds(latestData.items.map { it.episodeId })
           }
         }
 
@@ -65,9 +70,16 @@ class NewReleaseChecker(
               val episodeAnimeIds = newEpisodes.map { it.animeId }.toHashSet()
               newAnimes =
                   browseData.items
-                      .filter { it.id > prevMaxId && !episodeAnimeIds.contains(it.id) }
+                      .filter {
+                        it.id > prevMaxId &&
+                            !episodeAnimeIds.contains(it.id) &&
+                            !notifiedAnimeIds.contains(it.id)
+                      }
                       .sortedByDescending { it.id }
             }
+          }
+          if (browseData.items.isNotEmpty()) {
+            preferences.addNotifiedAnimeIds(browseData.items.map { it.id })
           }
         }
 
@@ -94,4 +106,11 @@ class NewReleaseChecker(
 
         ReleaseCheckResult(newEpisodes = newEpisodes, newAnimes = newAnimes)
       }
+
+  private data class ReleaseCursor(
+      val since: String?,
+      val prevMaxAnimeId: Int?,
+      val notifiedEpIds: Set<Int>,
+      val notifiedAnimeIds: Set<Int>,
+  )
 }

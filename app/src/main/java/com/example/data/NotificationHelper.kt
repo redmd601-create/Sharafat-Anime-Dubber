@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -37,7 +38,8 @@ class NotificationHelper(private val context: Context) {
     const val CHANNEL_DOWNLOADS = "sharafat_downloads"
     private const val ACCENT_COLOR_ARGB = 0xFFD946EF.toInt()
     private const val LEGACY_CHANNEL_EPISODES = "sharafat_new_episodes"
-    const val CHANNEL_EPISODES = "sharafat_new_releases_v2"
+    private const val LEGACY_CHANNEL_RELEASES_V2 = "sharafat_new_releases_v2"
+    const val CHANNEL_EPISODES = "sharafat_new_releases_v3"
     const val EXTRA_EPISODE_ID = "open_episode_id"
     const val EXTRA_ANIME_ID = "open_anime_id"
     const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
@@ -46,7 +48,8 @@ class NotificationHelper(private val context: Context) {
     private const val ERROR_ID_BASE = 30_000
     private const val NEW_EPISODE_ID_BASE = 40_000
     private const val NEW_ANIME_ID_BASE = 50_000
-    private val RELEASE_VIBRATION_PATTERN = longArrayOf(0L, 250L, 120L, 250L)
+    private const val TEST_NOTIF_ID = 59_999
+    private val RELEASE_VIBRATION_PATTERN = longArrayOf(0L, 280L, 120L, 280L)
   }
 
   init {
@@ -56,8 +59,9 @@ class NotificationHelper(private val context: Context) {
   private fun createChannels() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-      // Remove legacy IMPORTANCE_DEFAULT channel so users don't see duplicate channels in Settings.
+      // Clean up legacy channels so users only see one fresh high-priority New Releases channel.
       runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_EPISODES) }
+      runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_RELEASES_V2) }
 
       val dlChannel =
           NotificationChannel(
@@ -135,6 +139,20 @@ class NotificationHelper(private val context: Context) {
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+      }
+    }
+  }
+
+  fun openAppInfoSettings(context: Context) {
+    val intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+          data = Uri.fromParts("package", context.packageName, null)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    val opened = runCatching { context.startActivity(intent) }.isSuccess
+    if (!opened) {
+      runCatching {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       }
     }
   }
@@ -260,10 +278,20 @@ class NotificationHelper(private val context: Context) {
     val title =
         if (count == 1) appContext.getString(R.string.notif_new_release_single_title, safeTitle)
         else appContext.getString(R.string.notif_new_release_multi_title, count)
-    val text =
-        if (count == 1) appContext.getString(R.string.notif_new_release_single_body, episodeNumber)
+    val shortText =
+        if (count == 1) appContext.getString(R.string.notif_new_release_single_short, episodeNumber)
+        else appContext.getString(R.string.notif_new_release_multi_short, safeTitle, episodeNumber, count - 1)
+    val bigBody =
+        if (count == 1) appContext.getString(R.string.notif_new_release_single_body, episodeNumber, safeTitle)
         else appContext.getString(R.string.notif_new_release_multi_body, safeTitle, episodeNumber, count - 1)
-    val notif = buildHeadsUpReleaseNotification(title = title, text = text, pending = pending)
+    val notif =
+        buildHeadsUpReleaseNotification(
+            title = title,
+            shortText = shortText,
+            bigBody = bigBody,
+            subText = appContext.getString(R.string.notif_subtext_release),
+            pending = pending,
+        )
     runCatching { NotificationManagerCompat.from(appContext).notify(notifId, notif) }
   }
 
@@ -290,25 +318,71 @@ class NotificationHelper(private val context: Context) {
     val title =
         if (count == 1) appContext.getString(R.string.notif_new_anime_single_title, safeTitle)
         else appContext.getString(R.string.notif_new_anime_multi_title, count)
-    val text =
-        if (count == 1) appContext.getString(R.string.notif_new_anime_single_body)
+    val shortText =
+        if (count == 1) appContext.getString(R.string.notif_new_anime_single_short)
+        else appContext.getString(R.string.notif_new_anime_multi_short, safeTitle, count - 1)
+    val bigBody =
+        if (count == 1) appContext.getString(R.string.notif_new_anime_single_body, safeTitle)
         else appContext.getString(R.string.notif_new_anime_multi_body, safeTitle, count - 1)
-    val notif = buildHeadsUpReleaseNotification(title = title, text = text, pending = pending)
+    val notif =
+        buildHeadsUpReleaseNotification(
+            title = title,
+            shortText = shortText,
+            bigBody = bigBody,
+            subText = appContext.getString(R.string.notif_subtext_anime),
+            pending = pending,
+        )
     runCatching { NotificationManagerCompat.from(appContext).notify(notifId, notif) }
+  }
+
+  fun sendTestReleaseNotification(): Boolean {
+    if (!hasPermission()) return false
+    val intent =
+        Intent(appContext, MainActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+    val pending =
+        PendingIntent.getActivity(
+            appContext,
+            TEST_NOTIF_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    val title = appContext.getString(R.string.notif_test_title)
+    val body = appContext.getString(R.string.notif_test_body)
+    val notif =
+        buildHeadsUpReleaseNotification(
+            title = title,
+            shortText = body.lineSequence().firstOrNull().orEmpty(),
+            bigBody = body,
+            subText = appContext.getString(R.string.notif_subtext_release),
+            pending = pending,
+        )
+    return runCatching {
+      NotificationManagerCompat.from(appContext).notify(TEST_NOTIF_ID, notif)
+    }.isSuccess
   }
 
   private fun buildHeadsUpReleaseNotification(
       title: String,
-      text: String,
+      shortText: String,
+      bigBody: String,
+      subText: String,
       pending: PendingIntent,
   ): Notification =
       NotificationCompat.Builder(appContext, CHANNEL_EPISODES)
           .setSmallIcon(R.drawable.ic_stat_sharafat)
           .setColor(ACCENT_COLOR_ARGB)
           .setLargeIcon(brandLargeIcon)
+          .setSubText(subText)
           .setContentTitle(title)
-          .setContentText(text)
-          .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+          .setContentText(shortText)
+          .setStyle(
+              NotificationCompat.BigTextStyle()
+                  .setBigContentTitle(title)
+                  .bigText(bigBody)
+                  .setSummaryText(appContext.getString(R.string.notif_summary_brand))
+          )
           .setPriority(NotificationCompat.PRIORITY_HIGH)
           .setCategory(NotificationCompat.CATEGORY_SOCIAL)
           .setDefaults(NotificationCompat.DEFAULT_ALL)

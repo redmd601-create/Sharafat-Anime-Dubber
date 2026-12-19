@@ -10,7 +10,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.AppConfig
+import com.example.data.GuideLanguage
 import com.example.data.JsonParsers
+import com.example.data.PremiumPlan
+import com.example.data.PremiumState
 import com.example.model.ContinueItem
 import com.example.model.SiteConfig
 import com.example.model.UserProfile
@@ -49,9 +52,15 @@ class AppPreferences(context: Context) {
     val GUEST_CONTINUE = stringPreferencesKey("guest_continue")
     val HIDDEN_CONTINUE_MAP = stringPreferencesKey("hidden_continue_map")
     val NOTIFICATION_ASKED = booleanPreferencesKey("notification_asked")
+    val PREMIUM_GUIDE_LANG = stringPreferencesKey("premium_guide_lang")
+    val NOTIFIED_EPISODE_IDS = stringPreferencesKey("notified_episode_ids")
+    val NOTIFIED_ANIME_IDS = stringPreferencesKey("notified_anime_ids")
   }
 
   private fun cookieKey(origin: String): Preferences.Key<String> = stringPreferencesKey("ck:$origin")
+  private fun premiumPointsKey(userId: String): Preferences.Key<Int> = intPreferencesKey("pm_pts:$userId")
+  private fun premiumUntilKey(userId: String): Preferences.Key<Long> = longPreferencesKey("pm_until:$userId")
+  private fun premiumPendingStartKey(userId: String): Preferences.Key<Long> = longPreferencesKey("pm_task_start:$userId")
 
   suspend fun warmUp() {
     val prefs = dataStore.data.first()
@@ -180,6 +189,103 @@ class AppPreferences(context: Context) {
     if (id > 0) {
       dataStore.edit { it[Keys.LAST_SEEN_MAX_ANIME_ID] = id }
     }
+  }
+
+  suspend fun getNotifiedEpisodeIds(): Set<Int> =
+      parseIdSet(dataStore.data.first()[Keys.NOTIFIED_EPISODE_IDS])
+
+  suspend fun addNotifiedEpisodeIds(ids: Collection<Int>) {
+    if (ids.isEmpty()) return
+    dataStore.edit { prefs ->
+      val current = parseIdList(prefs[Keys.NOTIFIED_EPISODE_IDS])
+      val merged = (ids.filter { it > 0 } + current).distinct().take(MAX_NOTIFIED_IDS)
+      prefs[Keys.NOTIFIED_EPISODE_IDS] = merged.joinToString(",")
+    }
+  }
+
+  suspend fun getNotifiedAnimeIds(): Set<Int> =
+      parseIdSet(dataStore.data.first()[Keys.NOTIFIED_ANIME_IDS])
+
+  suspend fun addNotifiedAnimeIds(ids: Collection<Int>) {
+    if (ids.isEmpty()) return
+    dataStore.edit { prefs ->
+      val current = parseIdList(prefs[Keys.NOTIFIED_ANIME_IDS])
+      val merged = (ids.filter { it > 0 } + current).distinct().take(MAX_NOTIFIED_IDS)
+      prefs[Keys.NOTIFIED_ANIME_IDS] = merged.joinToString(",")
+    }
+  }
+
+  private fun parseIdList(raw: String?): List<Int> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split(',').mapNotNull { it.trim().toIntOrNull() }
+  }
+
+  private fun parseIdSet(raw: String?): Set<Int> = parseIdList(raw).toHashSet()
+
+  suspend fun getGuideLanguage(): GuideLanguage =
+      GuideLanguage.fromCode(dataStore.data.first()[Keys.PREMIUM_GUIDE_LANG])
+
+  suspend fun setGuideLanguage(language: GuideLanguage) {
+    dataStore.edit { it[Keys.PREMIUM_GUIDE_LANG] = language.code }
+  }
+
+  suspend fun getPremiumState(userId: String): PremiumState {
+    val prefs = dataStore.data.first()
+    return PremiumState(
+        points = (prefs[premiumPointsKey(userId)] ?: 0).coerceAtLeast(0),
+        premiumUntilMs = (prefs[premiumUntilKey(userId)] ?: 0L).coerceAtLeast(0L),
+        pendingTaskStartMs = (prefs[premiumPendingStartKey(userId)] ?: 0L).coerceAtLeast(0L),
+        guideLanguage = GuideLanguage.fromCode(prefs[Keys.PREMIUM_GUIDE_LANG]),
+    )
+  }
+
+  suspend fun setPendingTaskStart(userId: String, startMs: Long) {
+    dataStore.edit { prefs ->
+      if (startMs > 0L) {
+        prefs[premiumPendingStartKey(userId)] = startMs
+      } else {
+        prefs.remove(premiumPendingStartKey(userId))
+      }
+    }
+  }
+
+  suspend fun completePointTask(userId: String, pointsToAdd: Int): PremiumState {
+    var updated = PremiumState()
+    dataStore.edit { prefs ->
+      val nextPts = ((prefs[premiumPointsKey(userId)] ?: 0) + pointsToAdd).coerceAtLeast(0)
+      prefs[premiumPointsKey(userId)] = nextPts
+      prefs.remove(premiumPendingStartKey(userId))
+      updated =
+          PremiumState(
+              points = nextPts,
+              premiumUntilMs = (prefs[premiumUntilKey(userId)] ?: 0L).coerceAtLeast(0L),
+              pendingTaskStartMs = 0L,
+              guideLanguage = GuideLanguage.fromCode(prefs[Keys.PREMIUM_GUIDE_LANG]),
+          )
+    }
+    return updated
+  }
+
+  suspend fun redeemPremium(userId: String, plan: PremiumPlan, nowMs: Long = System.currentTimeMillis()): PremiumState? {
+    var updated: PremiumState? = null
+    dataStore.edit { prefs ->
+      val currentPts = (prefs[premiumPointsKey(userId)] ?: 0).coerceAtLeast(0)
+      if (currentPts < plan.costPoints) return@edit
+      val currentUntil = (prefs[premiumUntilKey(userId)] ?: 0L).coerceAtLeast(0L)
+      val baseMs = maxOf(nowMs, currentUntil)
+      val nextUntil = baseMs + plan.durationMs
+      val nextPts = currentPts - plan.costPoints
+      prefs[premiumPointsKey(userId)] = nextPts
+      prefs[premiumUntilKey(userId)] = nextUntil
+      updated =
+          PremiumState(
+              points = nextPts,
+              premiumUntilMs = nextUntil,
+              pendingTaskStartMs = (prefs[premiumPendingStartKey(userId)] ?: 0L).coerceAtLeast(0L),
+              guideLanguage = GuideLanguage.fromCode(prefs[Keys.PREMIUM_GUIDE_LANG]),
+          )
+    }
+    return updated
   }
 
   suspend fun getUpdateDismissedAt(): Long = dataStore.data.first()[Keys.UPDATE_DISMISSED_AT] ?: 0L
@@ -322,6 +428,7 @@ class AppPreferences(context: Context) {
   }
 
   companion object {
+    private const val MAX_NOTIFIED_IDS = 80
     fun continueSignature(item: ContinueItem): String = "${item.episodeId}:${item.position}"
   }
 }

@@ -56,9 +56,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -905,6 +909,7 @@ fun SocialBarAdHost(
   val isAdBlocked by
       remember(appViewModel) { appViewModel.adBlockStatus.map { it.blocked }.distinctUntilChanged() }
           .collectAsStateWithLifecycle(initialValue = appViewModel.adBlockStatus.value.blocked)
+  val isPremiumActive by appViewModel.isPremiumActive.collectAsStateWithLifecycle()
 
   var dismissed by remember { mutableStateOf(false) }
   var showCount by remember { mutableIntStateOf(0) }
@@ -914,7 +919,7 @@ fun SocialBarAdHost(
   var measuredHeightDp by remember { mutableIntStateOf(96) }
 
   val isActiveForSocialBar =
-      !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen
+      !rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen && !isPremiumActive
 
   // Wait for genuine active browsing (60s first time, 4m cooldown after close, max 4 times per session)
   // so users are never bombarded right on app launch.
@@ -923,14 +928,14 @@ fun SocialBarAdHost(
     if (everAllowed && !dismissed) return@LaunchedEffect
     val waitMs = if (!everAllowed) SOCIAL_BAR_INITIAL_DELAY_MS else SOCIAL_BAR_REPEAT_COOLDOWN_MS
     delay(waitMs)
-    if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen) {
+    if (!rendererFailed && isOnline && !showSplash && !hasActiveAd && !isAdBlocked && !isFullscreen && !isPremiumActive) {
       dismissed = false
       hasContent = false
       everAllowed = true
       showCount++
     }
   }
-  if (!everAllowed || dismissed || rendererFailed) return
+  if (!everAllowed || dismissed || rendererFailed || isPremiumActive) return
 
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -939,7 +944,7 @@ fun SocialBarAdHost(
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
   val handlerToken = remember { Any() }
 
-  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked
+  val shouldPause = !isOnline || isFullscreen || showSplash || hasActiveAd || isAdBlocked || isPremiumActive
   val latestShouldPause by rememberUpdatedState(shouldPause)
   val shouldBeVisible = !shouldPause && hasContent
 
@@ -1139,4 +1144,112 @@ fun SocialBarAdHost(
       }
     }
   }
+}
+
+@Composable
+fun AdOrPremiumDialog(
+    onWatchAd: () -> Unit,
+    onGetPremium: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+  AlertDialog(
+      onDismissRequest = onDismiss,
+      icon = {
+        Icon(
+            imageVector = Icons.Rounded.WorkspacePremium,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(30.dp),
+        )
+      },
+      title = {
+        Text(
+            text = stringResource(R.string.ad_choice_title),
+            textAlign = TextAlign.Center,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text(
+              text = stringResource(R.string.ad_choice_desc),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+          )
+          Button(
+              onClick = onWatchAd,
+              shape = RoundedCornerShape(12.dp),
+              colors =
+                  ButtonDefaults.buttonColors(
+                      containerColor = MaterialTheme.colorScheme.primary,
+                      contentColor = MaterialTheme.colorScheme.onPrimary,
+                  ),
+              modifier = Modifier.fillMaxWidth().height(50.dp).testTag("ad_choice_watch_ad_button"),
+          ) {
+            Icon(Icons.Rounded.PlayCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.ad_choice_watch_ad),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            )
+          }
+          OutlinedButton(
+              onClick = onGetPremium,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+              modifier = Modifier.fillMaxWidth().height(50.dp).testTag("ad_choice_get_premium_button"),
+          ) {
+            Icon(
+                Icons.Rounded.WorkspacePremium,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.ad_choice_get_premium),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            )
+          }
+        }
+      },
+      confirmButton = {},
+      dismissButton = {
+        TextButton(onClick = onDismiss, modifier = Modifier.testTag("ad_choice_cancel_button")) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+  )
+}
+
+@Composable
+fun LoginRequiredForPremiumDialog(
+    onGoLogin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+  AlertDialog(
+      onDismissRequest = onDismiss,
+      icon = {
+        Icon(
+            imageVector = Icons.Rounded.Login,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(28.dp),
+        )
+      },
+      title = { Text(stringResource(R.string.ad_choice_login_title)) },
+      text = { Text(stringResource(R.string.ad_choice_login_desc)) },
+      confirmButton = {
+        TextButton(onClick = onGoLogin, modifier = Modifier.testTag("premium_login_prompt_confirm")) {
+          Text(stringResource(R.string.ad_choice_go_login))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = onDismiss, modifier = Modifier.testTag("premium_login_prompt_cancel")) {
+          Text(stringResource(R.string.action_cancel))
+        }
+      },
+  )
 }

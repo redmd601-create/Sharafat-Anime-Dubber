@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationAdd
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
@@ -74,6 +76,8 @@ fun SettingsScreen(
     onClearCache: () -> Unit,
     onClearContinueWatching: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -246,6 +250,50 @@ fun SettingsScreen(
               Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.titleMedium)
               Text(
                   stringResource(alertDescRes),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+          Row(
+              modifier =
+                  Modifier.fillMaxWidth()
+                      .clickable(onClick = onSendTestNotification)
+                      .padding(horizontal = 16.dp, vertical = 14.dp)
+                      .testTag("settings_test_notification"),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Rounded.NotificationAdd, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(stringResource(R.string.settings_test_notif), style = MaterialTheme.typography.titleMedium)
+              Text(
+                  stringResource(R.string.settings_test_notif_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+          Row(
+              modifier =
+                  Modifier.fillMaxWidth()
+                      .clickable(onClick = onOpenBatterySettings)
+                      .padding(horizontal = 16.dp, vertical = 14.dp)
+                      .testTag("settings_battery_alerts"),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Rounded.BatterySaver, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(stringResource(R.string.settings_battery_alerts), style = MaterialTheme.typography.titleMedium)
+              Text(
+                  stringResource(R.string.settings_battery_alerts_desc),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

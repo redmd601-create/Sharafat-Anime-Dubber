@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Periodically polls the website for newly uploaded anime or episodes while the app is closed and
@@ -25,14 +26,20 @@ class NewReleaseJobService : JobService() {
     activeJob?.cancel()
     activeJob =
         scope.launch {
+          var succeeded = false
           try {
-            val container = AppContainer.get(applicationContext)
-            container.preferences.warmUp()
-            container.releaseChecker.checkAndNotify(notify = true)
+            val result =
+                withTimeoutOrNull(25_000L) {
+                  val container = AppContainer.get(applicationContext)
+                  container.preferences.warmUp()
+                  container.releaseChecker.checkAndNotify(notify = true)
+                  true
+                }
+            succeeded = result == true
           } catch (_: Exception) {
-            // Silently skip transient network errors; next scheduled window will retry.
+            succeeded = false
           } finally {
-            jobFinished(params, false)
+            jobFinished(params, !succeeded)
           }
         }
     return true
@@ -51,6 +58,7 @@ class NewReleaseJobService : JobService() {
 
     fun schedule(context: Context, forceReschedule: Boolean = false) {
       val appCtx = context.applicationContext
+      ReleaseCheckReceiver.schedule(appCtx)
       val scheduler = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
       val existing = scheduler.getPendingJob(JOB_ID)
       if (!forceReschedule && existing != null && existing.isPeriodic && existing.intervalMillis == INTERVAL_MS) {
